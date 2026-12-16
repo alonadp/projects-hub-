@@ -82,12 +82,32 @@ def strip_ref(url: str) -> tuple[str, bool]:
     return urlunsplit((p.scheme, p.netloc, path, urlencode(keep), "")), had
 
 
+TG_REF_RE = re.compile(r"^(\D*)(\d{5,12})$")
+
+
+def tg_auto_ref(url: str) -> str | None:
+    """t.me/бот?start=ref_123456 → то же с твоим Telegram-айди (если число похоже на айди)."""
+    p = urlsplit(url)
+    if _host(url) not in ("t.me", "telegram.me") or not config.OWNER_ID:
+        return None
+    for k, v in parse_qsl(p.query, keep_blank_values=True):
+        if k.lower() in ("start", "startapp"):
+            m = TG_REF_RE.match(v)
+            if m:
+                return urlunsplit((p.scheme, p.netloc, p.path, urlencode({k: f"{m.group(1)}{config.OWNER_ID}"}), ""))
+    return None
+
+
 async def apply_ref(url: str) -> tuple[str, str]:
-    """→ (итоговая ссылка, статус): applied | missing (в посте была чужая реф-ссылка, твоей нет) | none."""
+    """→ (итоговая ссылка, статус): applied (твоё правило) | auto (твой айди по шаблону для Telegram-проекта)
+    | missing (в посте была чужая реф-ссылка, твоей нет) | none."""
     clean, had = strip_ref(url)
     rule = await db.q1("SELECT link FROM ref_rules WHERE key=?", (rule_key(clean),))
     if rule:
         return rule["link"], "applied"
+    auto = tg_auto_ref(url)
+    if auto:
+        return auto, "auto"
     return clean, "missing" if had else "none"
 
 

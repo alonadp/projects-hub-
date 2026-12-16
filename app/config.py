@@ -6,7 +6,9 @@ load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
-ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x}
+_admin_list = [int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x]
+ADMIN_IDS = set(_admin_list)
+OWNER_ID = _admin_list[0] if _admin_list else 0  # чей Telegram-айди подставляется в реф-ссылки ботов
 DB_PATH = os.getenv("DB_PATH", "data/app.db")
 DEV_MODE = os.getenv("DEV_MODE", "0") == "1"  # только для локальных тестов без Telegram
 
