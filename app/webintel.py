@@ -1,5 +1,6 @@
 """Внешние сигналы о проекте: что пишут в интернете (веб-поиск Claude) и статистика Telegram-канала (Telethon).
 Данные автоматические и могут ошибаться, поэтому показываем источники, а в индекс доверия они входят с ограниченным весом."""
+import asyncio
 import json
 import logging
 import re
@@ -26,7 +27,13 @@ SYSTEM = """Ты проверяешь репутацию проекта для �
 
 # ───────────── веб ─────────────
 def _host(u: str) -> str:
-    return urlsplit(u).netloc.lower().removeprefix("www.")
+    """Домен сайта. Для Telegram-ссылок это t.me/имя: искать нужно конкретный бот или канал, а не весь t.me."""
+    p = urlsplit(u)
+    h = p.netloc.lower().removeprefix("www.")
+    if h in ("t.me", "telegram.me"):
+        seg = p.path.strip("/").split("/")[0].lower()
+        return f"t.me/{seg}" if seg else "t.me"
+    return h
 
 
 def clean_web(d: dict, found: dict[str, str], own_host: str) -> dict | None:
@@ -51,7 +58,8 @@ def clean_web(d: dict, found: dict[str, str], own_host: str) -> dict | None:
 
 async def web_report(name: str, url: str) -> dict | None:
     host = _host(url)
-    msgs = [{"role": "user", "content": f"Проект: {name}\nСайт: {host}\nНайди, что о нём пишут в интернете."}]
+    what = f"Telegram-бот или канал: {host} (@{name}). Ищи именно его, а не сайт t.me" if host.startswith("t.me/") else f"Сайт: {host}"
+    msgs = [{"role": "user", "content": f"Проект: {name}\n{what}\nНайди, что о нём пишут в интернете."}]
     found: dict[str, str] = {}
     text = ""
     try:
@@ -173,6 +181,10 @@ def _ddg(query: str, backend: str = "auto") -> list[dict]:
 
 
 def queries(name: str, host: str) -> list[str]:
+    if host.startswith("t.me/"):
+        q = [f'"{host}" отзывы', f'"@{name}" отзывы скам', f'"{host}" scam OR legit', f'"{name}" бот отзывы выплаты',
+             f'"{name}" развод не платит', f'site:reddit.com "{name}"']
+        return q if len(name) >= 4 else q[:3]
     q = [f'"{host}" отзывы', f'"{host}" развод скам не платит', f'{host} scam OR legit review', f'"{host}" выплаты вывод',
          f'site:reddit.com "{host}"', f'site:trustpilot.com {host}', f'"{host}" telegram обзор']
     if len(name) >= 5:
@@ -241,14 +253,16 @@ async def free_web_report(name: str, url: str) -> dict | None:
 PROMO_RE = re.compile(r"(?:ref|invite|start|[?&]id=|[?&]r=|реф|регистрируй|переходи|жми|заходи|присоединяйся)", re.I)
 
 
-def classify_posts(msgs: list[dict], host: str) -> dict:
+def classify_posts(msgs: list[dict], needles) -> dict:
     """msgs: [{"text","url","chan"}]. Жалобы считаем по тексту. Хвалебные посты с реф-ссылкой или призывом помечаем как возможную рекламу,
     независимым подтверждением они не считаются."""
+    needles = [needles] if isinstance(needles, str) else list(needles)
+    needles = [n.lower() for n in needles if n]
     neg = pos = promo = used = 0
     src, seen = [], set()
     for m in msgs:
-        t = (m.get("text") or "").lower()
-        if host.lower() not in t or m.get("url") in seen:
+        t = ((m.get("text") or "") + " " + (m.get("links") or "")).lower()
+        if not any(n in t for n in needles) or m.get("url") in seen:
             continue
         seen.add(m.get("url"))
         used += 1
@@ -260,7 +274,7 @@ def classify_posts(msgs: list[dict], host: str) -> dict:
         for w in NEG:
             pt = pt.replace(w, " ")
         g = any(w in pt for w in POS)
-        is_promo = bool(PROMO_RE.search(m.get("text") or ""))
+        is_promo = bool(PROMO_RE.search((m.get("text") or "") + " " + (m.get("links") or "")))
         tone = "neg" if n and not g else "promo" if is_promo and not n else "pos" if g and not n else "mixed" if n and g else "neu"
         neg += tone == "neg"
         pos += tone == "pos"
@@ -272,27 +286,48 @@ def classify_posts(msgs: list[dict], host: str) -> dict:
     return {"found": used, "neg": neg, "pos": pos, "promo": promo, "sources": src[:4]}
 
 
+def _needles(name: str, host: str) -> list[str]:
+    """Что искать в постах: для сайта домен, для бота или канала @имя и t.me/имя."""
+    if host.startswith("t.me/"):
+        n = host.split("/", 1)[1]
+        return [f"t.me/{n}", f"@{n}"] if n else []
+    return [host]
+
+
 async def tg_posts(name: str, host: str) -> dict | None:
-    """Ищет упоминания домена в публичных Telegram-каналах. None, если вход Telethon не настроен или поиск не удался."""
+    """Ищет упоминания в публичных Telegram-каналах. Учитываются и ссылки, спрятанные под слова или кнопки.
+    None, если вход Telethon не настроен или поиск не удался."""
     from . import userbot
     client = userbot.CLIENT
-    if not client:
+    needles = _needles(name, host)
+    if not client or not needles:
         return None
+    queries_ = needles + ([name] if host.startswith("t.me/") and len(name) >= 5 else [])
     msgs, seen = [], set()
     try:
-        for q in (host,):
-            async for m in client.iter_messages(None, search=q, limit=40):
+        for q in queries_[:3]:
+            async for m in client.iter_messages(None, search=q, limit=60):
                 text = getattr(m, "message", "") or ""
-                if not text or m.id in seen:
+                key = (getattr(getattr(m, "chat", None), "id", 0), m.id)
+                if key in seen:
                     continue
-                seen.add(m.id)
+                seen.add(key)
+                links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
+                links += [getattr(b, "url", "") or "" for b in (getattr(m, "buttons", None) or [])] if getattr(m, "buttons", None) else []
+                if not text and not any(links):
+                    continue
                 chat = getattr(m, "chat", None)
                 user = getattr(chat, "username", None)
-                msgs.append({"text": text, "url": f"https://t.me/{user}/{m.id}" if user else "", "chan": f"@{user}" if user else ""})
+                msgs.append({"text": text, "links": " ".join(x for x in links if x), "url": f"https://t.me/{user}/{m.id}" if user else "",
+                             "chan": f"@{user}" if user else ""})
+            await asyncio.sleep(1)
     except Exception:
         log.warning("telegram search failed", exc_info=True)
         return None
-    return classify_posts(msgs, host)
+    own = host.split("/", 1)[1].lower() if host.startswith("t.me/") else ""
+    if own:  # посты из самого проверяемого канала независимыми не считаем
+        msgs = [m for m in msgs if not (m["url"] or "").lower().startswith(f"https://t.me/{own}/")]
+    return classify_posts(msgs, needles)
 
 
 def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
@@ -329,30 +364,45 @@ def tg_username(url: str, tg_url: str) -> str:
 
 
 async def tg_stats(username: str) -> dict | None:
-    """Подписчики, возраст и активность канала. Нужен вход Telethon. Для ботов данных нет."""
+    """Что Telegram знает об аккаунте: бот, канал или чат, название, описание, метки «scam» и «fake».
+    Для каналов и чатов ещё подписчики, возраст и активность. Нужен вход Telethon."""
     from . import userbot
     client = userbot.CLIENT
     if not client or not username:
         return None
     try:
         from telethon.tl.functions.channels import GetFullChannelRequest
+        from telethon.tl.functions.users import GetFullUserRequest
         ent = await client.get_entity(username)
-        if not (getattr(ent, "broadcast", False) or getattr(ent, "megagroup", False)):
-            return None
-        full = await client(GetFullChannelRequest(ent))
-        subs = int(getattr(full.full_chat, "participants_count", 0) or 0)
-        first = None
-        async for m in client.iter_messages(ent, reverse=True, limit=1):
-            first = m.date
-        now = time.time()
-        posts30 = 0
-        async for m in client.iter_messages(ent, limit=200):
-            if m.date.timestamp() >= now - 30 * 86400:
-                posts30 += 1
-            else:
-                break
-        age = int((now - first.timestamp()) // 86400) if first else None
-        return {"username": username, "subs": subs, "age_days": age, "posts_30d": posts30}
+        broadcast, mega = bool(getattr(ent, "broadcast", False)), bool(getattr(ent, "megagroup", False))
+        is_bot = bool(getattr(ent, "bot", False))
+        kind = "bot" if is_bot else "channel" if broadcast else "group" if mega else "user"
+        out = {"username": username, "kind": kind,
+               "title": (getattr(ent, "title", None) or " ".join(x for x in (getattr(ent, "first_name", ""), getattr(ent, "last_name", "")) if x) or "")[:80],
+               "scam": bool(getattr(ent, "scam", False)), "fake": bool(getattr(ent, "fake", False)),
+               "verified": bool(getattr(ent, "verified", False)), "about": ""}
+        if broadcast or mega:
+            full = await client(GetFullChannelRequest(ent))
+            out["about"] = (getattr(full.full_chat, "about", "") or "")[:600]
+            out["subs"] = int(getattr(full.full_chat, "participants_count", 0) or 0)
+            first = None
+            async for m in client.iter_messages(ent, reverse=True, limit=1):
+                first = m.date
+            now = time.time()
+            posts30 = 0
+            async for m in client.iter_messages(ent, limit=200):
+                if m.date.timestamp() >= now - 30 * 86400:
+                    posts30 += 1
+                else:
+                    break
+            out["age_days"] = int((now - first.timestamp()) // 86400) if first else None
+            out["posts_30d"] = posts30
+        else:
+            full = await client(GetFullUserRequest(ent))
+            fu = full.full_user
+            bi = getattr(fu, "bot_info", None)
+            out["about"] = ((getattr(bi, "description", "") if bi else "") or getattr(fu, "about", "") or "")[:600]
+        return out
     except Exception:
         log.exception("tg stats failed for %s", username)
         return None
@@ -370,11 +420,17 @@ def ext_score(ext: dict | None) -> float | None:
         base -= min(0.3, 0.1 * web.get("scam_reports", 0)) if web["verdict"] != "negative" else 0
     if tg:
         base = 0.5 if base is None else base
+        if tg.get("scam"):
+            base = 0.0
+        elif tg.get("fake"):
+            base = min(base, 0.1)
+        if tg.get("verified"):
+            base += 0.1
         if tg.get("age_days") is not None:
             base += -0.2 if tg["age_days"] < 30 else 0.05 if tg["age_days"] >= 365 else 0
         if tg.get("subs", 0) >= 10000:
             base += 0.05
-        if tg.get("posts_30d") == 0:
+        if tg.get("kind") in ("channel", "group") and tg.get("posts_30d") == 0:
             base -= 0.1
     return None if base is None else round(max(0.0, min(1.0, base)), 3)
 

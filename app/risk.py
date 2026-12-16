@@ -91,6 +91,15 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     elif web and web["verdict"] == "positive" and web.get("positive_reports", 0) >= 2:
         pts -= 8
         why.append(("независимые источники пишут, что проект платит", False))
+    if tg and tg.get("scam"):
+        pts += 55
+        why.append(("Telegram сам пометил этот аккаунт как мошеннический (SCAM)", True))
+    elif tg and tg.get("fake"):
+        pts += 40
+        why.append(("Telegram пометил этот аккаунт как подделку (FAKE)", True))
+    if tg and tg.get("verified"):
+        pts -= 10
+        why.append(("аккаунт подтверждён Telegram", False))
     if tg and tg.get("age_days") is not None and tg["age_days"] < 30:
         pts += 10
         why.append((f"Telegram-каналу проекта {tg['age_days']} дн.", True))
@@ -122,10 +131,10 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
         elif url.startswith("http://"):
             pts += 10
             why.append(("сайт без HTTPS", True))
-        from . import pageintel
-        for t, bad_, p_ in pageintel.page_signals(page):
-            pts += p_
-            why.append((t, bad_))
+    from . import pageintel
+    for t, bad_, p_ in pageintel.page_signals(page):  # сайт или описание Telegram-бота
+        pts += p_
+        why.append((t, bad_))
     if online == 0:
         pts += 10
         why.append(("сайт сейчас не отвечает", True))

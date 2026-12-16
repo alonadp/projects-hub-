@@ -71,10 +71,27 @@ def analyze_html(html: str, url: str = "") -> dict | None:
             "legal": legal, "claims": claims[:4], "js_empty": len(text) < 40 or (len(text) < JS_EMPTY and scripts > 0), "own": own}
 
 
+def claims_in(text: str) -> list[str]:
+    out = []
+    for rx, lbl in CLAIMS:
+        if rx.search(text or "") and lbl not in out:
+            out.append(lbl)
+    return out[:4]
+
+
+def tg_page(title: str, about: str) -> dict:
+    """Описание Telegram-бота или канала в том же виде, что и разбор сайта: ищем только громкие обещания."""
+    return {"kind": "tg", "title": (title or "")[:90], "contacts": {"email": False, "telegram": False, "phone": False, "company": False},
+            "legal": {"terms": False, "privacy": False, "about": False, "contacts_page": False},
+            "claims": claims_in(about), "js_empty": False}
+
+
 def page_signals(page: dict | None) -> list[tuple[str, bool, int]]:
     """Признаки для индекса риска: (текст, плохо ли, очки). Пустая страница без скриптов ничего не доказывает, её не оцениваем."""
     if not page or page.get("js_empty"):
         return []
+    if page.get("kind") == "tg":  # у бота нет сайта: контактов и правил не требуем, смотрим только на обещания
+        return [("громкие обещания в описании: " + ", ".join(page["claims"][:3]), True, 6 + 6 * min(len(page["claims"]), 2))] if page.get("claims") else []
     out = []
     c, lg = page["contacts"], page["legal"]
     if not (c["email"] or c["telegram"] or c["phone"] or c["company"]):

@@ -313,6 +313,17 @@ function domainHtml(p) {
     <div class="crow2"><span>Возраст домена</span><b class="sm extv ${ageCls}" style="padding:0;background:none">${d.age ? esc(d.age) + reg : 'не удалось определить'}</b></div>
     <div class="crow2"><span>HTTPS</span><b class="sm">${ssl}</b></div>`;
 }
+function tgBlock(p) {
+  const t = p.ext && p.ext.tg; if (!t || !t.kind) return '';
+  const K = { bot: 'бот', channel: 'канал', group: 'чат', user: 'аккаунт' };
+  const flag = t.scam ? '<span style="color:var(--bad)">SCAM</span>' : t.fake ? '<span style="color:var(--bad)">FAKE</span>' : t.verified ? 'подтверждён' : 'нет';
+  const rows = [['Тип', K[t.kind] || t.kind], t.title ? ['Название', esc(t.title)] : null,
+    t.subs ? ['Подписчики', t.subs.toLocaleString('ru-RU')] : null,
+    t.age_days != null ? ['Возраст канала', t.age_days >= 365 ? Math.floor(t.age_days / 365) + ' г.' : t.age_days + ' дн.'] : null,
+    ['Метка Telegram', flag]].filter(Boolean);
+  return `<div class="box" style="margin:0 0 10px">${rows.map(([a, b]) => `<div class="crow2"><span>${a}</span><b class="sm">${b}</b></div>`).join('')}
+    ${t.about ? `<div class="hint" style="margin:6px 0 0">Описание: ${esc(t.about.slice(0, 200))}${t.about.length > 200 ? '…' : ''}</div>` : ''}</div>`;
+}
 function scanResultHtml(p, meta) {
   const r = p.risk, cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
   const verdict = p.status_text || { low: 'Явных признаков скама не найдено', mid: 'Есть тревожные признаки, будь осторожен', high: 'Высокий риск скама, лучше не вкладывать', unknown: 'Данных пока мало для уверенной оценки' }[r.level];
@@ -324,7 +335,7 @@ function scanResultHtml(p, meta) {
       ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${x.tone ? `<span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>` : ''}${esc(x.title)} ${ic('out', 12)}</button>`).join('')}</div>` : `<div class="hint">Отзывы в сети найти не удалось: поисковик не ответил. Попробуй позже.</div>`;
   const when = meta && meta.cached ? 'Проверка свежая, показан недавний результат.' : 'Данные только что обновлены.';
   return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
-    <p><b>${esc(verdict)}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
+    <p><b>${esc(verdict)}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${tgBlock(p)}${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
     ${p.site && p.status_text ? siteHtml(p) : ''}${p.catalog_id ? `<button class="btn block" style="margin-top:10px" data-act="open" data-id="${p.catalog_id}">Открыть в каталоге: голоса и отзывы людей</button>` : ''}
     <div class="hint">${when} Это автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</div>
     <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;

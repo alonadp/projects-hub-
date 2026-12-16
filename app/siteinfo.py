@@ -127,7 +127,7 @@ def clean(d: dict) -> dict:
                        "contacts": {k: bool((pg.get("contacts") or {}).get(k)) for k in ("email", "telegram", "phone", "company")},
                        "legal": {k: bool((pg.get("legal") or {}).get(k)) for k in ("terms", "privacy", "about", "contacts_page")},
                        "claims": [str(x)[:60] for x in (pg.get("claims") or [])][:4], "js_empty": bool(pg.get("js_empty")),
-                       "rendered": bool(pg.get("rendered"))}
+                       "rendered": bool(pg.get("rendered")), "kind": "tg" if pg.get("kind") == "tg" else ""}
     return out
 
 

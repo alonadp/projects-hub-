@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import blocklist, config, db, risk, services, siteinfo, webintel
+from . import blocklist, config, db, pageintel, risk, services, siteinfo, webintel
 
 log = logging.getLogger("check")
 CACHE_H = 12
@@ -93,7 +93,14 @@ async def _collect(url: str, key: str, name: str) -> dict:
         text, page = pg if isinstance(pg, tuple) else ("", None)
         bl = bl if isinstance(bl, dict) else None
     use_ai = bool(config.ANTHROPIC_API_KEY) and not config.WEB_FREE
+    tg_task = asyncio.ensure_future(webintel.tg_stats(webintel.tg_username(url, ""))) if is_tg else None
     site = None
+    tg_pre = None
+    if is_tg:
+        tg_pre = await tg_task
+        if isinstance(tg_pre, dict) and tg_pre.get("about"):
+            text = tg_pre["about"]
+            page = pageintel.tg_page(tg_pre.get("title", ""), text)
     if text:
         try:
             raw = (await siteinfo.ai_extract(text) if use_ai else None) or siteinfo.heuristic_extract(text)
@@ -101,20 +108,25 @@ async def _collect(url: str, key: str, name: str) -> dict:
         except Exception:
             log.exception("site extract")
     web_fn = webintel.web_report if use_ai else webintel.free_web_report
-    host_q = risk.registrable(host) if not is_tg else name
-    web, tg, tgp = await asyncio.gather(web_fn(name, url), webintel.tg_stats(webintel.tg_username(url, "")),
-                                        webintel.tg_posts(name, host_q), return_exceptions=True)
+    subject = webintel._host(url) if is_tg else risk.registrable(host)
+    web, tgp = await asyncio.gather(web_fn(name, url), webintel.tg_posts(name, subject), return_exceptions=True)
     web = web if isinstance(web, dict) else None
-    tg = tg if isinstance(tg, dict) else None
+    tg = tg_pre if is_tg and isinstance(tg_pre, dict) else None
+    if not is_tg:
+        t2 = await webintel.tg_stats(webintel.tg_username(url, ""))
+        tg = t2 if isinstance(t2, dict) else None
     web = webintel.merge_tg(web, tgp if isinstance(tgp, dict) else None)
     ext = {"web": web, "tg": tg, "ts": now} if (web or tg) else None
     rk = risk.compute(up=0, down=0, paid=0, unpaid=0, scam=0, proofs=0, uptime=None, online=(1 if text else None), verified=False,
                       url=url, domain_created=created, ssl_state=ssl_state, ext=ext, now=now, open_data=True,
                       page=(site or {}).get("page"), bl=bl)
+    st = status_of(rk["level"], web, rk["score"], bl)
+    if rk["level"] == "low" and st == "unknown" and is_tg and not (tg and (tg.get("verified") or (tg.get("age_days") or 0) >= 365)):
+        rk = {**rk, "level": "unknown"}  # у бота нет домена и истории: «низкий риск» без доказательств был бы обманом
     return {
         "url": url, "key": key, "name": name, "risk": rk, "domain": risk.domain_info(url, created, now), "ssl_state": ssl_state,
         "ext": ext, "site": site, "blocklist": bl if bl and bl.get("hit") else None,
-        "status": status_of(rk["level"], web, rk["score"], bl), "ts": now,
+        "status": st, "ts": now,
         "reachable": bool(text) if not is_tg else None,
     }
 
