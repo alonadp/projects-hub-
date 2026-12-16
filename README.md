@@ -24,6 +24,14 @@ Telegram Mini App + бот. Один Python-процесс: FastAPI (API и Mini
 
 Обновление: `git pull && docker compose up -d --build`. База лежит в `./data/app.db` — это и бэкап (просто копируй файл).
 
+## Запуск без Docker (systemd + Caddy)
+```bash
+git clone <репозиторий> projects-hub && cd projects-hub
+cp .env.example .env && nano .env     # BOT_TOKEN, ADMIN_IDS, DOMAIN, WEBAPP_URL
+bash deploy/install.sh
+```
+Скрипт ставит Python-окружение, сервис `projects-hub` и HTTPS через Caddy (если 80/443 заняты другим веб-сервером — подскажет, что настроить). Обновление: `git pull && bash deploy/install.sh`. Логи: `journalctl -u projects-hub -f`.
+
 ## Локальная проверка без Telegram
 ```bash
 pip install -r requirements.txt
