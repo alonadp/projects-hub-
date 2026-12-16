@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, db, jobs, monitor, userbot
 from .api import router
+from .seo import router as seo_router
 from .bot import bot, notify_users, run_bot
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -37,4 +38,5 @@ class NoCacheStatic(StaticFiles):
 
 app = FastAPI(title="Projects Hub", lifespan=lifespan, docs_url="/api/docs" if config.DEV_MODE else None, redoc_url=None)
 app.include_router(router)
+app.include_router(seo_router)
 app.mount("/", NoCacheStatic(directory=Path(__file__).resolve().parent.parent / "webapp", html=True), name="web")
