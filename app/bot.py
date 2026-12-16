@@ -530,7 +530,7 @@ async def cmd_web(m: Message, command: CommandObject):
 
 @router.message(Command("watch"))
 async def cmd_watch(m: Message, command: CommandObject):
-    """/watch @канал1 @канал2 … — вступить в каналы и копить их посты для SCAM CHECK"""
+    """/watch @канал1 @канал2 … — копить посты каналов для анализа аппок (без вступления)"""
     if not is_admin(m.from_user.id):
         return
     from . import tgindex, userbot
@@ -540,7 +540,7 @@ async def cmd_watch(m: Message, command: CommandObject):
     if not raws:
         return await m.answer("Формат: <code>/watch @канал1 @канал2</code>. Можно сразу много, через пробел. Список: /watchlist")
     raws = raws[:40]
-    await m.answer(f"Добавляю {len(raws)} каналов, по одному с паузами (около {len(raws) * 8} с). Напишу, когда закончу.")
+    await m.answer(f"Добавляю {len(raws)} каналов (без вступления), по одному с паузами (около {len(raws) * 8} с). Напишу, когда закончу.")
 
     async def job():
         res = await tgindex.add_many(userbot.CLIENT, raws)
@@ -585,7 +585,7 @@ async def cmd_discover(m: Message):
     from . import tgindex, userbot
     if not userbot.CLIENT:
         return await m.answer("Нет входа Telethon.")
-    await m.answer("Ищу каналы про заработок и вступаю, это займёт около минуты.")
+    await m.answer("Ищу каналы про заработок, это займёт около минуты.")
 
     async def job():
         added = await tgindex.discover(userbot.CLIENT, max_new=5)

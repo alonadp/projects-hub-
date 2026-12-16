@@ -1,6 +1,6 @@
 """Своя база постов из публичных Telegram-каналов.
-Telegram сам ищет только в каналах, где состоит аккаунт, поэтому мы вступаем в нужные каналы (/watch или автопоиск),
-копируем последние посты и ловим новые. Проверка проекта потом ищет упоминания в этой базе мгновенно и без лимитов."""
+Telegram сам ищет только в каналах, где состоит аккаунт. Публичные каналы можно читать и без вступления (как в веб-просмотре),
+поэтому мы копируем последние посты нужных каналов (/watch или автопоиск) и раз в несколько часов догоняем новые. Проверка проекта потом ищет упоминания в этой базе мгновенно и без лимитов."""
 import asyncio
 import logging
 import time
@@ -61,8 +61,9 @@ async def on_new_message(event) -> None:
         log.exception("tgindex handler")
 
 
-async def add_channel(client, raw: str) -> tuple[bool, str]:
-    """Вступить в публичный канал и скопировать последние посты. Возвращает (получилось, пояснение)."""
+async def add_channel(client, raw: str, join: bool = False) -> tuple[bool, str]:
+    """Скопировать последние посты публичного канала. Вступать не нужно: публичные каналы читаются как в веб-просмотре.
+    join=True вступает, тогда новые посты приходят сразу. Возвращает (получилось, пояснение)."""
     from telethon import errors
     from telethon.tl.functions.channels import JoinChannelRequest
     u = norm(raw)
@@ -74,7 +75,7 @@ async def add_channel(client, raw: str) -> tuple[bool, str]:
         if not (getattr(ent, "broadcast", False) or getattr(ent, "megagroup", False)):
             await db.run("INSERT OR REPLACE INTO tg_watch VALUES(?,?,?,?,?,?)", (u, "", 0, "skip", now, "не канал"))
             return False, "это не канал и не чат"
-        if getattr(ent, "left", True):
+        if join and getattr(ent, "left", True):
             await client(JoinChannelRequest(ent))
         n = 0
         async for m in client.iter_messages(ent, limit=BACKFILL):
@@ -133,6 +134,25 @@ async def discover(client, max_new: int | None = None) -> list[str]:
     for res_ in await add_many(client, [u for _, u in cand[:todo]]):
         if res_[1]:
             added.append(res_[0])
+    return added
+
+
+async def refresh_all(client, per_channel: int = 200, pause: float = 1.5) -> int:
+    """Догоняет новые посты во всех каналах базы без вступления. Возвращает, сколько постов добавлено."""
+    from telethon import errors
+    added = 0
+    for r in await db.q("SELECT w.username, COALESCE((SELECT MAX(mid) FROM tg_index i WHERE i.username=w.username), 0) last FROM tg_watch w WHERE w.status='ok'"):
+        try:
+            ent = await client.get_entity(r["username"])
+            async for m in client.iter_messages(ent, min_id=r["last"], limit=per_channel):
+                added += await store(r["username"], m)
+        except errors.FloodWaitError as ex:
+            log.warning("refresh: flood wait %s s, stop", ex.seconds)
+            break
+        except Exception as ex:
+            log.warning("refresh %s failed: %s", r["username"], ex)
+            await db.run("UPDATE tg_watch SET err=? WHERE username=?", (str(ex)[:150], r["username"]))
+        await asyncio.sleep(pause)
     return added
 
 

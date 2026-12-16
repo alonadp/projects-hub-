@@ -171,7 +171,7 @@ function filtered() {
 function catalogView() {
   return `
   <header class="top"><h1>Проекты</h1><button class="add" data-act="addproject">${ic('plus', 14)} Добавить</button></header>
-  <button class="chk" data-act="checksheet">${ic('shield', 26)}<span><b>SCAM CHECK</b><small>Вставь ссылку на сайт или бота и узнай, есть ли риск</small></span></button>
+  <button class="chk" data-act="checksheet">${ic('shield', 26)}<span><b>АНАЛИЗ АППКИ</b><small>Вставь ссылку на сайт или бота: что это, платит ли, что о ней пишут</small></span></button>
   <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект" value="${esc(S.q)}" autocomplete="off"></label>
   <div class="chips">
@@ -299,7 +299,7 @@ function riskHtml(p) {
     <div class="rbar"><i class="${cls}" style="width:${r.level === 'unknown' ? 0 : Math.max(r.score, 3)}%"></i></div>
     <div style="margin-top:8px">${domainHtml(p)}</div>${rows ? `<ul class="rlist">${rows}</ul>` : ''}
     <div class="hint">Считается по отзывам, пруфам, возрасту сайта и доступности. Это подсказка, а не гарантия: вкладывай только то, что не жалко потерять.</div>
-    <button class="btn main block" style="margin-top:12px" data-act="scan">${ic('shield', 18)} Проверить на скам</button>
+    <button class="btn main block" style="margin-top:12px" data-act="scan">${ic('shield', 18)} Анализ аппки</button>
     <button class="btn block" style="margin-top:8px" data-act="calc">${ic('calc', 18)} Калькулятор заработка</button></div>`;
 }
 const TONE = { neg: ['bad', 'жалобы'], pos: ['good', 'платит'], mixed: ['mid', 'спорно'], neu: ['', 'упоминание'], promo: ['', 'реклама?'] };
@@ -341,8 +341,8 @@ function scanResultHtml(p, meta) {
     <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;
 }
 function checkSheet(prefill) {
-  showSheet(`<h3>SCAM CHECK</h3>
-    <p class="muted">Вставь адрес сайта, бота или канала. Проверю возраст домена, сайт и отзывы в интернете.</p>
+  showSheet(`<h3>Анализ аппки</h3>
+    <p class="muted">Вставь адрес сайта, бота или канала. Разберу, что это за проект, найду упоминания и выводы в сети и в Telegram, оценю риски.</p>
     <label class="f"><span>Ссылка</span><input id="chk_url" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="example.com или t.me/name_bot" value="${esc(prefill || '')}"></label>
     <button class="btn main block" data-act="runcheck">${ic('shield', 18)} Проверить</button>
     <div class="hint" style="margin-top:8px">Результат автоматический, это подсказка, а не гарантия. Свежие проверки хранятся 12 часов и лимит не тратят.</div>`);
@@ -351,7 +351,7 @@ function checkSheet(prefill) {
 async function runCheck() {
   const url = ($('#chk_url') || {}).value;
   if (!url || url.trim().length < 3) throw new Error('Вставь ссылку');
-  showSheet(`<h3>SCAM CHECK</h3><div class="scanwait"><i class="spin"></i><p class="muted">Проверяю домен, сайт и отзывы в интернете. Это может занять до минуты.</p></div>`);
+  showSheet(`<h3>Анализ аппки</h3><div class="scanwait"><i class="spin"></i><p class="muted">Разбираю проект: домен, сайт, упоминания в интернете. Это может занять до минуты.</p></div>`);
   try {
     const r = await api('/check', { method: 'POST', body: { url: url.trim() } });
     const box = $('.sheet-box'); if (!box) return;

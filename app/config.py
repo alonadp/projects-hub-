@@ -63,7 +63,7 @@ GSB_KEY = os.getenv("GSB_KEY", "")
 URLHAUS_KEY = os.getenv("URLHAUS_KEY", "")
 
 # своя база постов из каналов для поиска упоминаний
-WATCH_AUTO = os.getenv("WATCH_AUTO", "1") == "1"            # сам находить и вступать в каналы про заработок
+WATCH_AUTO = os.getenv("WATCH_AUTO", "1") == "1"            # сам находить каналы про заработок (вступать не нужно)
 WATCH_MAX = int(os.getenv("WATCH_MAX", "150"))              # сколько каналов держим в базе
-WATCH_PER_RUN = int(os.getenv("WATCH_PER_RUN", "3"))        # сколько новых каналов за один заход (раз в 12 часов)
+WATCH_PER_RUN = int(os.getenv("WATCH_PER_RUN", "3"))        # сколько новых каналов за один заход (за заход (раз в 3 часа))
 WATCH_KEYWORDS = [x.strip() for x in os.getenv("WATCH_KEYWORDS", "заработок бот,заработок в телеграм,тапалки,мини-приложения заработок,airdrop,крипто заработок,ton заработок,выплаты бот,обзор ботов заработок").split(",") if x.strip()]

@@ -193,17 +193,18 @@ async def run_scheduler(bot) -> None:
             await asyncio.sleep(6 * 3600)
 
     async def watch_job():
-        """Раз в 12 часов: ищем новые каналы про заработок, вступаем и копим посты; чистим старое."""
+        """Раз в 3 часа: догоняем новые посты каналов из базы (без вступления), чистим старое; автопоиск каналов тоже здесь."""
         from . import tgindex, userbot
         await asyncio.sleep(300)
         while True:
             try:
-                if userbot.CLIENT and config.WATCH_AUTO:
-                    added = await tgindex.discover(userbot.CLIENT)
-                    log.info("watch: added %d channels, posts in index: %d", len(added), await tgindex.cleanup())
+                if userbot.CLIENT:
+                    if config.WATCH_AUTO:
+                        log.info("watch: added channels: %s", await tgindex.discover(userbot.CLIENT))
+                    log.info("watch: new posts %d, in index %d", await tgindex.refresh_all(userbot.CLIENT), await tgindex.cleanup())
             except Exception:
                 log.exception("watch job failed")
-            await asyncio.sleep(12 * 3600)
+            await asyncio.sleep(3 * 3600)
 
     await asyncio.gather(backup_job(), report_job(), digest_job(), intel_job(), watch_job())
 
