@@ -302,7 +302,7 @@ function riskHtml(p) {
     <button class="btn main block" style="margin-top:12px" data-act="scan">${ic('shield', 18)} Проверить на скам</button>
     <button class="btn block" style="margin-top:8px" data-act="calc">${ic('calc', 18)} Калькулятор заработка</button></div>`;
 }
-const TONE = { neg: ['bad', 'жалобы'], pos: ['good', 'платит'], mixed: ['mid', 'спорно'], neu: ['', 'упоминание'] };
+const TONE = { neg: ['bad', 'жалобы'], pos: ['good', 'платит'], mixed: ['mid', 'спорно'], neu: ['', 'упоминание'], promo: ['', 'реклама?'] };
 function domainHtml(p) {
   const d = p.domain;
   if (!d) return `<div class="crow2"><span>Сайт</span><b class="sm">Telegram, домена нет</b></div>`;
@@ -320,7 +320,7 @@ function scanResultHtml(p, meta) {
   const w = p.ext && p.ext.web;
   const web = w ? `<div class="crow2" style="display:block"><b class="sm" style="max-width:none;text-align:left">В сети: ${esc(({ positive: 'в основном положительно', mixed: 'мнения разные', negative: 'пишут о проблемах', no_data: 'независимых данных не нашли' })[w.verdict])}</b>
       ${w.summary ? `<div class="muted" style="margin-top:4px">${esc(w.summary)}</div>` : ''}
-      ${w.checked != null ? `<div class="hint" style="margin:4px 0">Проверено страниц в сети: ${w.checked}</div>` : ''}
+      ${w.search_failed ? `<div class="hint" style="margin:4px 0;color:var(--mid)">Поисковик с сервера не ответил, отзывы проверить не удалось. Попробуй позже.</div>` : w.found != null ? `<div class="hint" style="margin:4px 0">Найдено страниц: ${w.found}, с упоминанием сайта: ${w.checked || 0}${w.tg_posts ? `. Постов в Telegram: ${w.tg_posts.found}${w.tg_posts.promo ? ` (реклама: ${w.tg_posts.promo})` : ''}` : ''}</div>` : w.checked != null ? `<div class="hint" style="margin:4px 0">Проверено страниц в сети: ${w.checked}</div>` : ''}
       ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${x.tone ? `<span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>` : ''}${esc(x.title)} ${ic('out', 12)}</button>`).join('')}</div>` : `<div class="hint">Отзывы в сети найти не удалось: поисковик не ответил. Попробуй позже.</div>`;
   const when = meta && meta.cached ? 'Проверка свежая, показан недавний результат.' : 'Данные только что обновлены.';
   return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>

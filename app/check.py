@@ -98,9 +98,12 @@ async def _collect(url: str, key: str, name: str) -> dict:
         except Exception:
             log.exception("site extract")
     web_fn = webintel.web_report if use_ai else webintel.free_web_report
-    web, tg = await asyncio.gather(web_fn(name, url), webintel.tg_stats(webintel.tg_username(url, "")), return_exceptions=True)
+    host_q = risk.registrable(host) if not is_tg else name
+    web, tg, tgp = await asyncio.gather(web_fn(name, url), webintel.tg_stats(webintel.tg_username(url, "")),
+                                        webintel.tg_posts(name, host_q), return_exceptions=True)
     web = web if isinstance(web, dict) else None
     tg = tg if isinstance(tg, dict) else None
+    web = webintel.merge_tg(web, tgp if isinstance(tgp, dict) else None)
     ext = {"web": web, "tg": tg, "ts": now} if (web or tg) else None
     rk = risk.compute(up=0, down=0, paid=0, unpaid=0, scam=0, proofs=0, uptime=None, online=(1 if text else None), verified=False,
                       url=url, domain_created=created, ssl_state=ssl_state, ext=ext, now=now, open_data=True)
@@ -126,8 +129,12 @@ async def run(raw: str, user_id: int, is_admin: bool = False, pro: bool = False)
             res = await asyncio.wait_for(_collect(url, key, name), 100)
         except asyncio.TimeoutError:
             raise CheckError("Проверка заняла слишком много времени. Попробуй позже.", 504)
-        await db.run("INSERT INTO link_checks(key, url, data, ts) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET url=excluded.url, data=excluded.data, ts=excluded.ts",
-                     (key, url, json.dumps(res, ensure_ascii=False), now))
+        if ((res.get("ext") or {}).get("web") or {}).get("search_failed"):
+            # поиск не ответил: результат не запоминаем и проверку не списываем, пусть попробует позже
+            await db.run("DELETE FROM check_log WHERE user_id=? AND key=? AND ts=?", (user_id, key, now))
+        else:
+            await db.run("INSERT INTO link_checks(key, url, data, ts) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET url=excluded.url, data=excluded.data, ts=excluded.ts",
+                         (key, url, json.dumps(res, ensure_ascii=False), now))
         res["cached"] = False
     res["status_text"] = STATUS[res["status"]]
     # если проект уже есть в каталоге, подскажем его
@@ -152,8 +159,12 @@ def to_text(r: dict) -> str:
     for x in rk["reasons"][:5]:
         lines.append(f"{'⚠️' if x['bad'] else '✅'} {e(x['t'])}")
     w = (r.get("ext") or {}).get("web")
-    if w:
+    if w and w.get("search_failed"):
+        lines.append("\n⚠️ Поисковик с сервера не ответил, отзывы в сети проверить не удалось. Попробуй позже, эта проверка не списана.")
+    elif w:
         lines.append(f"\n<b>В сети:</b> {e(w['summary'])}" if w.get("summary") else "")
+        if w.get("found") is not None:
+            lines.append(f"Найдено страниц: {w['found']}, с упоминанием сайта: {w.get('checked', 0)}")
         for s in (w.get("sources") or [])[:3]:
             lines.append(f"• <a href=\"{e(s['url'], quote=True)}\">{e(s['title'])}</a>")
     else:

@@ -86,9 +86,9 @@ async def web_report(name: str, url: str) -> dict | None:
 
 
 # ───────────── бесплатный режим: поиск DuckDuckGo + подсчёт слов ─────────────
-NEG = ("не вывел", "не вывела", "не смог вывести", "не смогла вывести", "не платит", "не платят", "не выплачивает", "не выплатил", "не вывод", "развод", "лохотрон", "обман", "скам", "scam", "fraud",
+NEG = ("мошенник", "мошеннич", "кидалов", "не выводит", "не выводят", "не могу вывести", "заморозил", "фейк", "не вывел", "не вывела", "не смог вывести", "не смогла вывести", "не платит", "не платят", "не выплачивает", "не выплатил", "не вывод", "развод", "лохотрон", "обман", "скам", "scam", "fraud",
        "не получилось вывести", "заблокировал", "заблокировали", "кидают", "кинули", "пирамида", "not paying", "didn't pay", "ripoff")
-POS = ("платит", "выплатил", "выплатили", "вывел", "вывела", "вывод пришёл", "вывод пришел", "реально платит", "paying", "legit", "paid me", "получил выплату")
+POS = ("выплата пришла", "выплаты приходят", "деньги пришли", "платит", "выплатил", "выплатили", "вывел", "вывела", "вывод пришёл", "вывод пришел", "реально платит", "paying", "legit", "paid me", "получил выплату")
 NEG_NEAR_NO = ("не скам", "не развод", "не лохотрон", "not a scam", "not scam", "не обман")
 
 
@@ -111,6 +111,14 @@ def mention_windows(text: str, name: str, host: str, width: int = 260, cap: int 
     return " … ".join(out)[:cap]
 
 
+def mentioned(text: str, name: str, host: str) -> bool:
+    """Страница про проект: есть домен, либо (для названий от 5 букв) название как отдельное слово. Короткое имя без домена не считаем."""
+    if host and host.lower() in text:
+        return True
+    n = name.lower()
+    return len(n) >= 5 and re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", text) is not None
+
+
 def classify_results(results: list[dict], name: str, host: str) -> dict:
     """Грубая оценка без ИИ: считаем слова про обман и про выплаты в найденных страницах (или в кусках вокруг упоминаний проекта).
     Берём только страницы, где упомянут проект, и не его собственный сайт."""
@@ -123,7 +131,7 @@ def classify_results(results: list[dict], name: str, host: str) -> dict:
         text = f"{title} {body}".lower()
         if not url.startswith("http") or url in seen or _host(url) == key_host or key_host in _host(url):
             continue
-        if key_name not in text and key_host not in text:
+        if not mentioned(text, key_name, key_host):
             continue
         seen.add(url)
         used += 1
@@ -165,8 +173,11 @@ def _ddg(query: str, backend: str = "auto") -> list[dict]:
 
 
 def queries(name: str, host: str) -> list[str]:
-    return [f'"{name}" отзывы', f'"{name}" развод скам не платит', f'"{name}" платит ли вывод средств',
-            f'{host} отзывы', f'{host} scam OR обман', f'"{name}" reviews legit or scam', f'"{name}" обзор статья']
+    q = [f'"{host}" отзывы', f'"{host}" развод скам не платит', f'{host} scam OR legit review', f'"{host}" выплаты вывод',
+         f'site:reddit.com "{host}"', f'site:trustpilot.com {host}', f'"{host}" telegram обзор']
+    if len(name) >= 5:
+        q += [f'"{name}" отзывы выплаты', f'"{name}" развод скам']
+    return q
 
 
 async def _search(q: str) -> list[dict]:
@@ -217,9 +228,93 @@ async def free_web_report(name: str, url: str) -> dict | None:
                 results.append(r)
         await asyncio.sleep(1.5)
     if not results:
-        return None
+        return {"verdict": "no_data", "summary": "Поисковик с сервера не ответил, отзывы в сети проверить не удалось.", "scam_reports": 0,
+                "positive_reports": 0, "sources": [], "checked": 0, "found": 0, "search_failed": True, "mode": "free"}
     await _enrich_pages(results, name, host)
-    return classify_results(results, name, host)
+    out = classify_results(results, name, host)
+    out["found"] = len(results)
+    return out
+
+
+
+# ───────────── посты в Telegram (поиск по публичным каналам через вход Telethon) ─────────────
+PROMO_RE = re.compile(r"(?:ref|invite|start|[?&]id=|[?&]r=|реф|регистрируй|переходи|жми|заходи|присоединяйся)", re.I)
+
+
+def classify_posts(msgs: list[dict], host: str) -> dict:
+    """msgs: [{"text","url","chan"}]. Жалобы считаем по тексту. Хвалебные посты с реф-ссылкой или призывом помечаем как возможную рекламу,
+    независимым подтверждением они не считаются."""
+    neg = pos = promo = used = 0
+    src, seen = [], set()
+    for m in msgs:
+        t = (m.get("text") or "").lower()
+        if host.lower() not in t or m.get("url") in seen:
+            continue
+        seen.add(m.get("url"))
+        used += 1
+        clean = t
+        for ph in NEG_NEAR_NO:
+            clean = clean.replace(ph, " ")
+        n = any(w in clean for w in NEG)
+        pt = clean
+        for w in NEG:
+            pt = pt.replace(w, " ")
+        g = any(w in pt for w in POS)
+        is_promo = bool(PROMO_RE.search(m.get("text") or ""))
+        tone = "neg" if n and not g else "promo" if is_promo and not n else "pos" if g and not n else "mixed" if n and g else "neu"
+        neg += tone == "neg"
+        pos += tone == "pos"
+        promo += tone == "promo"
+        if m.get("url"):
+            src.append({"url": m["url"], "title": ((m.get("chan") or "Telegram") + ": " + (m.get("text") or "")[:60].replace("\n", " ")), "tone": tone})
+    order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3, "promo": 4}
+    src.sort(key=lambda x: order[x["tone"]])
+    return {"found": used, "neg": neg, "pos": pos, "promo": promo, "sources": src[:4]}
+
+
+async def tg_posts(name: str, host: str) -> dict | None:
+    """Ищет упоминания домена в публичных Telegram-каналах. None, если вход Telethon не настроен или поиск не удался."""
+    from . import userbot
+    client = userbot.CLIENT
+    if not client:
+        return None
+    msgs, seen = [], set()
+    try:
+        for q in (host,):
+            async for m in client.iter_messages(None, search=q, limit=40):
+                text = getattr(m, "message", "") or ""
+                if not text or m.id in seen:
+                    continue
+                seen.add(m.id)
+                chat = getattr(m, "chat", None)
+                user = getattr(chat, "username", None)
+                msgs.append({"text": text, "url": f"https://t.me/{user}/{m.id}" if user else "", "chan": f"@{user}" if user else ""})
+    except Exception:
+        log.warning("telegram search failed", exc_info=True)
+        return None
+    return classify_posts(msgs, host)
+
+
+def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
+    """Добавляет результаты поиска по Telegram к отчёту об отзывах в сети."""
+    if not tgp:
+        return web
+    web = dict(web) if web else {"verdict": "no_data", "summary": "", "scam_reports": 0, "positive_reports": 0, "sources": [],
+                                  "checked": 0, "mode": "free"}
+    web["tg_posts"] = {k: tgp[k] for k in ("found", "neg", "pos", "promo")}
+    web.pop("search_failed", None) if tgp["found"] else None
+    web["scam_reports"] = min(20, web.get("scam_reports", 0) + tgp["neg"])
+    web["positive_reports"] = min(20, web.get("positive_reports", 0) + tgp["pos"])
+    n, g = web["scam_reports"], web["positive_reports"]
+    if web["verdict"] == "no_data" or web.get("mode") == "free":
+        used = web.get("checked", 0) + tgp["found"] - tgp["promo"]
+        web["verdict"] = ("no_data" if used < 2 else "negative" if n >= 2 and n >= 2 * g else "positive" if g >= 2 and g >= 2 * n
+                          else "mixed" if n and g else "no_data")
+    if tgp["found"]:
+        extra = f" В Telegram найдено постов: {tgp['found']}, жалоб: {tgp['neg']}" + (f", похоже на рекламу: {tgp['promo']}" if tgp["promo"] else "") + "."
+        web["summary"] = (web.get("summary", "").replace(" Упрощённая проверка без ИИ.", "") + extra + (" Упрощённая проверка без ИИ." if web.get("mode") == "free" else "")).strip()
+    web["sources"] = (tgp["sources"][:3] + web.get("sources", []))[:8]
+    return web
 
 
 # ───────────── Telegram-канал ─────────────
@@ -292,6 +387,9 @@ async def analyze(pid: int, force: bool = False) -> str:
     use_ai = bool(config.ANTHROPIC_API_KEY) and not config.WEB_FREE
     web = await (web_report if use_ai else free_web_report)(p["name"], p["url"])
     tg = await tg_stats(tg_username(p["url"], p["tg_url"]))
+    web = merge_tg(web, await tg_posts(p["name"], _host(p["url"])))
+    if web and web.get("search_failed") and not tg:
+        web = None  # не сохраняем «ничего не нашли», когда поиск просто не ответил
     if not web and not tg:
         await db.run("UPDATE projects SET ext_ts=? WHERE id=?", (int(time.time()) - TTL + 86400, pid))  # повтор через сутки
         return "no_data"
