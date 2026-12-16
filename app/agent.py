@@ -54,13 +54,20 @@ def enabled() -> bool:
 
 
 class Run:
-    def __init__(self):
+    def __init__(self, trace: list | None = None):
+        self.trace = trace
         self.found: dict[str, str] = {}
         self.pages = 0
         self.tg_pub = 0
         self.tool_calls = 0
 
     async def call(self, name: str, args: dict) -> str:
+        out = await self._call(name, args)
+        if self.trace is not None:
+            self.trace.append(f"{name}({json.dumps(args, ensure_ascii=False)[:120]}) → {len(out)} симв.: {out[:140]!r}")
+        return out
+
+    async def _call(self, name: str, args: dict) -> str:
         from . import webintel
         try:
             if name == "web_search":
@@ -197,12 +204,12 @@ async def _openrouter(c: httpx.AsyncClient, msgs: list, final: bool):
     return r.json()
 
 
-async def run(name: str, subject: str, extra: str = "") -> dict | None:
+async def run(name: str, subject: str, extra: str = "", trace: list | None = None) -> dict | None:
     """subject: «t.me/имя» или домен. Возвращает отчёт в формате web_report или None."""
     prov = provider()
     if not prov:
         return None
-    st = Run()
+    st = Run(trace)
     own = subject.split("/", 1)[1].lower() if subject.startswith("t.me/") else ""
     what = f"Telegram-бот или канал {subject} (имя @{name})" if own else f"сайт {subject}"
     task = f"Проект: {name}. Это {what}. {extra}Проанализируй проект и дай итог JSON."
@@ -249,9 +256,13 @@ async def run(name: str, subject: str, extra: str = "") -> dict | None:
                     final = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
                 else:
                     final = (await _openrouter(c, msgs, final=True))["choices"][0]["message"].get("content") or ""
-    except Exception:
+    except Exception as ex:
         log.exception("agent failed for %s", name)
+        if trace is not None:
+            trace.append(f"ошибка агента: {type(ex).__name__}: {str(ex)[:200]}")
         return None
+    if trace is not None:
+        trace.append(f"итог модели: {final[:300]!r}")
     res = clean(_parse(final) or {}, st.found, own)
     if res:
         log.info("agent done for %s: %s, %d tool calls, %d urls", name, res["verdict"], st.tool_calls, len(st.found))

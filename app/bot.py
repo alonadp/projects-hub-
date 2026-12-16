@@ -528,6 +528,40 @@ async def cmd_web(m: Message, command: CommandObject):
     await m.answer("\n".join(lines), disable_web_page_preview=True)
 
 
+@router.message(Command("trace"))
+async def cmd_trace(m: Message, command: CommandObject):
+    """/trace ссылка — показать, что делает агент и где поиск ломается (только админ)"""
+    if not is_admin(m.from_user.id):
+        return
+    from . import agent, check, config as cfg, tgindex, userbot
+    raw = (command.args or "").strip()
+    if not raw:
+        return await m.answer("Формат: <code>/trace t.me/имя_бота</code> или <code>/trace site.com</code>")
+    await m.answer("Запускаю диагностику, это до 1-2 минут.")
+    try:
+        url, key, name = check.parse_target(raw)
+    except Exception:
+        return await m.answer("Не поняла ссылку.")
+    subject = webintel._host(url) if key.startswith("t.me/") else key
+    lines = [f"Агент: провайдер {agent.provider() or 'нет'}, включён: {agent.enabled()}, WEB_FREE={int(cfg.WEB_FREE)}",
+             f"Telethon: {'есть вход' if userbot.CLIENT else 'НЕТ входа'}, каналов в базе: {await tgindex.count()}"]
+    if userbot.CLIENT:
+        lines.append("Поиск по всем постам Telegram: " + await tgindex.quota(userbot.CLIENT))
+    try:
+        n = len(await asyncio.wait_for(webintel._search("test"), 40))
+    except Exception as ex:
+        n = f"ошибка {type(ex).__name__}"
+    lines.append(f"Веб-поиск с сервера (тестовый запрос): результатов {n}" + (" ← поисковики не отвечают" if n == 0 else ""))
+    trace: list = []
+    res = await agent.run(name, subject, trace=trace) if agent.enabled() else None
+    lines += ["", "Шаги агента:"] + (trace or ["агент не запускался или ничего не вызывал"])
+    lines.append("")
+    lines.append("Результат: " + (f"{res['verdict']}, выплаты {res.get('payout_status')}, источников {len(res['sources'])}" if res else "нет (агент не дал корректный ответ)"))
+    text = "\n".join(e(x) for x in lines)
+    for i in range(0, len(text), 3500):
+        await m.answer(text[i:i + 3500])
+
+
 @router.message(Command("watch"))
 async def cmd_watch(m: Message, command: CommandObject):
     """/watch @канал1 @канал2 … — копить посты каналов для анализа аппок (без вступления)"""
