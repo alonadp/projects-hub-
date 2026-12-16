@@ -635,7 +635,8 @@ def msg_urls(m: Message) -> list[str]:
             out.append(en.extract_from(text))
         elif en.type == "mention":
             out.append("https://t.me/" + en.extract_from(text).lstrip("@"))
-    for row in (m.reply_markup.inline_keyboard if m.reply_markup else []):
+    rm = getattr(m, "reply_markup", None)
+    for row in (rm.inline_keyboard if rm else []):
         for b in row:
             if b.url:
                 out.append(b.url)
