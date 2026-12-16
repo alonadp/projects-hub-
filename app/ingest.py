@@ -216,9 +216,10 @@ async def ingest(text: str, urls: list[str], source: str) -> dict:
             return {"status": "duplicate", "project": parsed}
     tg = services.normalize_url(parsed["tg_url"]) if parsed["tg_url"] else ""
     pid = await db.run(
-        """INSERT INTO projects(name, category, short_desc, description, url, tg_url, status, submitted_by, created_at)
-           VALUES(?,?,?,?,?,?, 'pending', NULL, ?)""",
-        (parsed["name"], parsed["category"], parsed["short_desc"], parsed["description"], url, tg, int(time.time())),
+        """INSERT INTO projects(name, category, short_desc, description, url, tg_url, status, submitted_by, created_at, ref_orig)
+           VALUES(?,?,?,?,?,?, 'pending', NULL, ?, ?)""",
+        (parsed["name"], parsed["category"], parsed["short_desc"], parsed["description"], url, tg, int(time.time()),
+         parsed["url"] if ref_status == "missing" else ""),
     )
     log.info("ingested %s from %s (ref=%s)", parsed["name"], source, ref_status)
     return {"status": "created", "pid": pid, "ref": ref_status, "project": parsed, "source": source}

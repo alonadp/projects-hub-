@@ -514,7 +514,7 @@ async def cmd_sales(m: Message):
 REF_NOTE = {
     "applied": "💸 твоя реф-ссылка подставлена",
     "auto": "🤖 в ссылке стоит твой Telegram-айди (по шаблону бота). Открой ссылку и проверь, что она рабочая, прежде чем одобрять",
-    "missing": "⚠️ в посте была чужая реф-ссылка, я её убрал. Твоей для этого сайта нет: <code>/ref твоя_ссылка</code>",
+    "missing": "❓ в посте есть реф-ссылка, пока я её убрал. Ответь на вопрос ниже: твоя она или нет",
     "none": "ссылка без реф-параметров",
 }
 
@@ -527,8 +527,53 @@ async def notify_admins_ingested(res: dict) -> None:
     for admin in config.ADMIN_IDS:
         try:
             await bot.send_message(admin, text, reply_markup=moderation_kb(p["id"]), disable_web_page_preview=True)
+            if res["ref"] == "missing" and p["ref_orig"]:
+                await bot.send_message(
+                    admin,
+                    f"🔗 <b>{e(p['name'])}</b>: в посте реф-ссылка\n<code>{e(p['ref_orig'])}</code>\n\nЭто твоя ссылка?",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                        [InlineKeyboardButton(text="✅ Да, моя", callback_data=f"rf:y:{p['id']}")],
+                        [InlineKeyboardButton(text="✏️ Нет, пришлю свою", callback_data=f"rf:n:{p['id']}")],
+                        [InlineKeyboardButton(text="🚫 Без реф-ссылки", callback_data=f"rf:x:{p['id']}")],
+                    ]), disable_web_page_preview=True)
         except Exception:
             log.exception("ingest notify")
+
+
+WAIT_REF: dict[int, int] = {}  # admin_id -> project_id, чью ссылку ждём
+
+
+@router.callback_query(F.data.startswith("rf:"))
+async def cb_ref_question(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Нет доступа", show_alert=True)
+    _, action, raw = c.data.split(":")
+    p = await db.q1("SELECT * FROM projects WHERE id=?", (int(raw),))
+    if not p:
+        return await c.answer("Проект не найден", show_alert=True)
+    if action == "y":
+        if not p["ref_orig"]:
+            return await c.answer("Уже обработано", show_alert=True)
+        key, n = await ingest.set_ref_rule(p["ref_orig"])
+        await db.run("UPDATE projects SET ref_orig='' WHERE id=?", (p["id"],))
+        note = f"✅ Запомнила как твою для <b>{e(key)}</b>. Теперь она подставляется во все проекты этого сайта (обновлено: {n})."
+    elif action == "n":
+        WAIT_REF[c.from_user.id] = p["id"]
+        note = f"✏️ Жду твою ссылку для <b>{e(p['name'])}</b>. Просто пришли её следующим сообщением (отмена: /cancel)."
+    else:
+        await db.run("UPDATE projects SET ref_orig='' WHERE id=?", (p["id"],))
+        note = "🚫 Оставила ссылку без реф-параметров."
+    try:
+        await c.message.edit_text(note, reply_markup=None)
+    except TelegramBadRequest:
+        pass
+    await c.answer()
+
+
+@router.message(Command("cancel"))
+async def cmd_cancel(m: Message):
+    if is_admin(m.from_user.id) and WAIT_REF.pop(m.from_user.id, None):
+        await m.answer("Ок, отменено.")
 
 
 def msg_urls(m: Message) -> list[str]:
@@ -605,6 +650,20 @@ async def on_admin_post(m: Message):
     """Админ переслал пост или прислал текст: разбираем и присылаем карточку на проверку."""
     if not is_admin(m.from_user.id) or (m.text or "").startswith("/"):
         return
+    if m.from_user.id in WAIT_REF:
+        urls = msg_urls(m)
+        if len(urls) == 1 and len((m.text or "").strip()) < 400:
+            pid = WAIT_REF.pop(m.from_user.id)
+            link = services.normalize_url(urls[0])
+            p = await db.q1("SELECT * FROM projects WHERE id=?", (pid,))
+            if p and ingest.rule_key(link) != ingest.rule_key(p["url"]):
+                WAIT_REF[m.from_user.id] = pid
+                return await m.answer("Эта ссылка с другого сайта, не как у проекта "
+                                      f"(<code>{e(ingest.rule_key(p['url']))}</code>). Пришли ссылку именно для него или /cancel.")
+            key, n = await ingest.set_ref_rule(link)
+            await db.run("UPDATE projects SET ref_orig='' WHERE id=?", (pid,))
+            return await m.answer(f"✅ Добавлено. Твоя ссылка для <b>{e(key)}</b> подставлена, обновлено проектов: {n}.")
+        return await m.answer("Жду одну ссылку для проекта (или /cancel).")
     await bot.send_chat_action(m.chat.id, "typing")
     res = await ingest.ingest(m.text or m.caption or "", msg_urls(m), "переслано тобой")
     if res["status"] == "created":

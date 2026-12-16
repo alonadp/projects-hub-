@@ -108,7 +108,8 @@ MIGRATIONS = {
               ("ref_by", "INTEGER"), ("refs", "INTEGER NOT NULL DEFAULT 0")],
     "projects": [("owner_id", "INTEGER"), ("verified", "INTEGER NOT NULL DEFAULT 0"),
                  ("featured_until", "INTEGER NOT NULL DEFAULT 0"),
-                 ("verify_requested", "INTEGER NOT NULL DEFAULT 0")],
+                 ("verify_requested", "INTEGER NOT NULL DEFAULT 0"),
+                 ("ref_orig", "TEXT NOT NULL DEFAULT ''")],
 }
 
 _db: aiosqlite.Connection | None = None
