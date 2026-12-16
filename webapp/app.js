@@ -74,15 +74,14 @@ const TABS = [['catalog', 'Каталог'], ['feed', 'Лента'], ['fav', 'И
 
 /* ───────── карточки ───────── */
 function dotHtml(p) { return `<i class="dot ${p.online === 1 ? 'on' : p.online === 0 ? 'off' : ''}"></i>`; }
-function trustRing(p, big) { return `<div class="trust ${p.level} ${big ? 'big' : ''}" style="--p:${p.trust}"><span>${p.trust}</span></div>`; }
+function trustRing(p, big) { return `<div class="score ${p.level} ${big ? 'big' : ''}">${p.trust}</div>`; }
 function card(p) {
   return `<article class="pcard" data-act="open" data-id="${p.id}">
     <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
-    <div>
-      <div class="ptitle"><b>${esc(p.name)}</b>${dotHtml(p)}</div>
+    <div class="pmain">
+      <div class="ptitle"><b>${esc(p.name)}</b>${dotHtml(p)}${p.flag ? '<span class="tag warn">⚠ скам?</span>' : ''}</div>
       <div class="pdesc">${esc(p.short_desc)}</div>
-      <div class="pmeta"><span class="tag">${esc(catName(p.category))}</span>
-        <span>👍 ${p.up}</span><span>💬 ${p.comments}</span>${p.flag ? '<span class="tag warn">⚠ жалобы на скам</span>' : ''}</div>
+      <div class="pmeta">${esc(catName(p.category))}<i>·</i>👍 ${p.up}<i>·</i>💬 ${p.comments}</div>
     </div>
     ${trustRing(p)}
   </article>`;
@@ -105,19 +104,15 @@ function filtered() {
 }
 function catalogView() {
   return `
-  <section class="hero">
-    <h1>Проекты для заработка</h1>
-    <p>Рейтинг доверия строится на голосах людей, отзывах о выплатах и авто-мониторинге аптайма.</p>
-    <div class="row"><button class="btn main" data-act="addproject">＋ Добавить проект</button></div>
-  </section>
+  <header class="top"><h1>Проекты</h1><button class="add" data-act="addproject">＋ Добавить</button></header>
   <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект" value="${esc(S.q)}" autocomplete="off"></label>
   <div class="chips">
     <button class="chip ${S.cat === 'all' ? 'on' : ''}" data-act="cat" data-key="all">Все</button>
     ${S.cats.map(c => `<button class="chip ${S.cat === c.key ? 'on' : ''}" data-act="cat" data-key="${c.key}">${c.emoji} ${esc(c.name)}</button>`).join('')}
   </div>
-  <div class="chips small">
-    ${SORTS.map(([k, n]) => `<button class="chip ${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
+  <div class="sorts">
+    ${SORTS.map(([k, n]) => `<button class="${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
   </div>
   <div id="list">${listHtml()}</div>`;
 }
@@ -178,32 +173,35 @@ function paintProject() {
   const p = S.project, el = $('#pp');
   if (!el) return;
   if (!p) { el.innerHTML = '<div class="empty">Загрузка…</div>'; return; }
-  const st = p.online === 1 ? `<i class="dot on"></i>Онлайн` : p.online === 0 ? `<i class="dot off"></i>Не отвечает` : `<i class="dot"></i>Проверяется…`;
-  const extra = [p.uptime != null ? `аптайм 7д ${p.uptime}%` : '', p.online === 1 && p.latency ? `${p.latency} мс` : ''].filter(Boolean).join(' · ');
-  const lvlText = { good: 'Высокое доверие', mid: 'Нужна осторожность', bad: 'Высокий риск' }[p.level];
+  const status = p.online === 1 ? '<i class="dot on"></i>Онлайн' : p.online === 0 ? '<i class="dot off"></i>Не отвечает' : '<i class="dot"></i>Проверяется';
+  const lvl = { good: 'надёжный', mid: 'осторожно', bad: 'риск' }[p.level];
   const total = p.paid + p.unpaid + p.scam;
   const seg = (n, c) => total ? `<i style="width:${n / total * 100}%;background:${c}"></i>` : '';
-  const v = (k, emoji, label, n) => `<button class="btn ${p.my_verdict === k ? 'on' : ''}" data-act="verdict" data-v="${k}"><span>${emoji}</span><b>${n}</b>${label}</button>`;
+  const v = (k, emoji, label, n) => `<button class="${p.my_verdict === k ? 'on' : ''}" data-act="verdict" data-v="${k}">${emoji} ${label}<b>${n}</b></button>`;
   el.innerHTML = `
     <div class="phead"><div class="ico big" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
-      <div><h2>${esc(p.name)}</h2><div class="pmeta"><span class="tag">${esc(catName(p.category))}</span></div>
-      <div class="status">${st}${extra ? ' · ' + extra : ''}</div></div></div>
+      <div><h2>${esc(p.name)}</h2><div class="sub">${esc(catName(p.category))}<i>·</i>${status}</div></div></div>
     <div class="actions">
       <button class="btn main" data-act="link" data-url="${esc(p.url)}">Открыть проект ↗</button>
-      ${p.tg_url ? `<button class="btn" data-act="link" data-url="${esc(p.tg_url)}">✈️ Telegram</button>` : ''}
-      <button class="btn ${p.my_fav ? 'on' : ''} ${p.tg_url ? '' : 'wide'}" data-act="fav">${p.my_fav ? '⭐ В избранном' : '☆ В избранное'}</button>
+      ${p.tg_url ? `<button class="btn sq" data-act="link" data-url="${esc(p.tg_url)}" aria-label="Telegram">✈️</button>` : ''}
+      <button class="btn sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${p.my_fav ? '★' : '☆'}</button>
     </div>
-    <div class="box"><div class="trustrow">${trustRing(p, true)}
-      <div><div class="lvl ${p.level}">${lvlText}</div>
-      <small>Индекс доверия из голосов, отзывов о выплатах и аптайма.${p.flag ? ' <b style="color:var(--bad)">Много жалоб на скам.</b>' : ''}</small></div></div></div>
-    ${p.description ? `<div class="box"><h3>О проекте</h3><div class="desc">${esc(p.description)}</div></div>` : `<div class="box"><div class="desc">${esc(p.short_desc)}</div></div>`}
-    <div class="box"><h3>Нравится проект?</h3><div class="votes">
-      <button class="btn up ${p.my_vote === 1 ? 'on' : ''}" data-act="vote" data-v="1">👍 ${p.up}</button>
-      <button class="btn dn ${p.my_vote === -1 ? 'on' : ''}" data-act="vote" data-v="-1">👎 ${p.down}</button></div></div>
-    <div class="box"><h3>Платит ли проект?</h3>
-      <div class="verd">${v('paid', '💸', 'Платит', p.paid)}${v('unpaid', '⏳', 'Не платит', p.unpaid)}${v('scam', '🚩', 'Скам', p.scam)}</div>
-      <div class="bar">${seg(p.paid, 'var(--good)')}${seg(p.unpaid, 'var(--mid)')}${seg(p.scam, 'var(--bad)')}</div>
-      <div class="hint">Голосуй только если реально пробовал. Повторное нажатие снимает голос.</div></div>`;
+    <div class="stats">
+      <div><span class="sc ${p.level}">${p.trust}</span><small>Доверие · ${lvl}</small></div>
+      <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
+      <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
+    </div>
+    ${p.flag ? '<div class="alert">⚠ Много жалоб на скам. Будь осторожен с вводом средств.</div>' : ''}
+    <p class="desc">${esc(p.description || p.short_desc)}</p>
+    <div class="box">
+      <div class="rrow"><span>Нравится проект?</span><div class="votes">
+        <button class="${p.my_vote === 1 ? 'on up' : ''}" data-act="vote" data-v="1">👍 ${p.up}</button>
+        <button class="${p.my_vote === -1 ? 'on dn' : ''}" data-act="vote" data-v="-1">👎 ${p.down}</button></div></div>
+      <div class="rrow col"><span>Платит ли проект?</span>
+        <div class="verd">${v('paid', '💸', 'Платит', p.paid)}${v('unpaid', '⏳', 'Не платит', p.unpaid)}${v('scam', '🚩', 'Скам', p.scam)}</div>
+        <div class="bar">${seg(p.paid, 'var(--good)')}${seg(p.unpaid, 'var(--mid)')}${seg(p.scam, 'var(--bad)')}</div></div>
+      <div class="hint">Голосуй, только если пробовал сам. Повторное нажатие снимает голос.</div>
+    </div>`;
 }
 function commentHtml(c, isReply) {
   const n = nameOf(c);
@@ -225,7 +223,7 @@ function paintComments() {
     const roots = S.comments.filter(c => !c.parent_id).reverse();
     body = roots.length ? roots.map(c => commentHtml(c, false)).join('') : '<div class="empty">Пока тихо. Напиши первым — как у тебя с выплатами?</div>';
   }
-  el.innerHTML = `<div class="box"><h3>Обсуждение · ${n}</h3>${body}</div>`;
+  el.innerHTML = `<div class="cmwrap"><h3 class="ctitle">Обсуждение · ${n}</h3>${body}</div>`;
 }
 function paintComposer() {
   const c = $('#composer');
