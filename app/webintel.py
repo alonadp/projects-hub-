@@ -310,15 +310,18 @@ def classify_posts(msgs: list[dict], needles) -> dict:
     return {"found": used, "neg": neg, "pos": pos, "promo": promo, "wd": wd, "sources": src[:5], "all": src[:80]}
 
 
-def _aliases(name: str, host: str) -> tuple[list[str], list[str]]:
+def _aliases(name: str, host: str, extra: list[str] | None = None) -> tuple[list[str], list[str]]:
     """(чем помечать упоминания, слова для тематических запросов).
-    Для бота или канала это @имя и t.me/имя, для сайта домен и его короткое имя."""
+    Для бота или канала это @имя, t.me/имя, короткое имя без «_bot» и название из Telegram, для сайта домен и его короткое имя."""
+    extra = [x.lower().strip() for x in (extra or []) if x and len(x.strip()) >= 6]
     if host.startswith("t.me/"):
         n = host.split("/", 1)[1]
-        return ([f"t.me/{n}", f"@{n}"] + ([n] if len(n) >= 5 else []), [n] if n else [])
+        short = re.sub(r"(?:_?game)?_?bot$", "", n)
+        names = [x for x in dict.fromkeys([short, n] + extra) if len(x) >= 5]
+        return ([f"t.me/{n}", f"@{n}"] + names, [x for x in names if " " not in x][:2] or ([n] if n else []))
     label = host.split(".")[0] if host else ""
     words = [w for w in dict.fromkeys([label, (name or "").lower()]) if len(w) >= 4 and " " not in w][:2] or [host]
-    return ([host] + [w for w in words if len(w) >= 5 and w != host], words)
+    return ([host] + [w for w in dict.fromkeys(words + extra) if len(w) >= 5 and w != host], words)
 
 
 TOPICS = ("вывод", "не платит", "скам", "выплата", "отзывы", "withdraw")
@@ -337,17 +340,28 @@ async def _public_posts(client, q: str) -> list[tuple]:
             log.info("searchPosts: free quota is over")
             return []
         stars = cost  # владелец разрешил платить за запрос Stars
-    res = await client(SearchPostsRequest(offset_rate=0, offset_peer=InputPeerEmpty(), offset_id=0, limit=100, query=q,
-                                          **({"allow_paid_stars": stars} if stars else {})))
-    chats = {c.id: c for c in getattr(res, "chats", [])}
-    out = []
-    for m in getattr(res, "messages", []):
-        cid = getattr(getattr(m, "peer_id", None), "channel_id", 0)
-        links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
-        rm = getattr(m, "reply_markup", None)
-        for row in getattr(rm, "rows", []) or []:
-            links += [getattr(b, "url", "") or "" for b in row.buttons]
-        out.append((getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chats.get(cid), "username", None), m.id, cid))
+    from telethon.tl.types import InputPeerChannel
+    out, offset = [], (0, InputPeerEmpty(), 0)
+    for page in range(2):  # до 200 постов на запрос, больше не берём: бесплатный лимит маленький
+        res = await client(SearchPostsRequest(offset_rate=offset[0], offset_peer=offset[1], offset_id=offset[2], limit=100, query=q,
+                                              **({"allow_paid_stars": stars} if stars else {})))
+        chats = {c.id: c for c in getattr(res, "chats", [])}
+        msgs = list(getattr(res, "messages", []))
+        for m in msgs:
+            cid = getattr(getattr(m, "peer_id", None), "channel_id", 0)
+            links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
+            rm = getattr(m, "reply_markup", None)
+            for row in getattr(rm, "rows", []) or []:
+                links += [getattr(b, "url", "") or "" for b in row.buttons]
+            out.append((getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chats.get(cid), "username", None), m.id, cid))
+        try:  # следующая страница: нужен курсор из последнего сообщения
+            last = msgs[-1]
+            ch = chats[last.peer_id.channel_id]
+            if len(msgs) < 100 or stars or not getattr(res, "next_rate", None):
+                break
+            offset = (res.next_rate, InputPeerChannel(ch.id, ch.access_hash), last.id)
+        except Exception:
+            break
     return out
 
 
@@ -373,12 +387,12 @@ async def _grow_index(client, msgs: list[dict], needles: list[str], own: str) ->
         log.warning("grow index failed", exc_info=True)
 
 
-async def tg_posts(name: str, host: str) -> dict | None:
+async def tg_posts(name: str, host: str, extra: list[str] | None = None) -> dict | None:
     """Ищет упоминания в Telegram: сначала в своей базе постов из каналов (tgindex), потом поиском Telegram.
     Учитываются и ссылки, спрятанные под слова и в кнопки. None, если нет ни базы, ни входа Telethon."""
     from . import tgindex, userbot
     client = userbot.CLIENT
-    needles, words = _aliases(name, host)
+    needles, words = _aliases(name, host, extra)
     chans = await tgindex.count()
     if (not client and not chans) or not needles:
         return None
@@ -411,7 +425,7 @@ async def tg_posts(name: str, host: str) -> dict | None:
                 except Exception:
                     log.info("public posts search unavailable", exc_info=True)
                 # 2) глобальный поиск по чатам и каналам, где состоит вход
-                async for m in client.iter_messages(None, search=q, limit=60):
+                async for m in client.iter_messages(None, search=q, limit=200 if qi < 4 else 80):
                     links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
                     links += [getattr(b, "url", "") or "" for b in (getattr(m, "buttons", None) or [])] if getattr(m, "buttons", None) else []
                     chat = getattr(m, "chat", None)

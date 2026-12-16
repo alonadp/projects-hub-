@@ -109,7 +109,7 @@ async def _collect(url: str, key: str, name: str) -> dict:
             log.exception("site extract")
     web_fn = webintel.web_report if use_ai else webintel.free_web_report
     subject = webintel._host(url) if is_tg else risk.registrable(host)
-    web, tgp = await asyncio.gather(web_fn(name, url), webintel.tg_posts(name, subject), return_exceptions=True)
+    web, tgp = await asyncio.gather(web_fn(name, url), webintel.tg_posts(name, subject, [(tg_pre or {}).get("title", "")] if is_tg else None), return_exceptions=True)
     web = web if isinstance(web, dict) else None
     tg = tg_pre if is_tg and isinstance(tg_pre, dict) else None
     if not is_tg:

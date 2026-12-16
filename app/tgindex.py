@@ -156,7 +156,7 @@ async def refresh_all(client, per_channel: int = 200, pause: float = 1.5) -> int
     return added
 
 
-async def search(needles: list[str], limit: int = 150) -> list[dict]:
+async def search(needles: list[str], limit: int = 500) -> list[dict]:
     """Посты из базы, где встречается любое из слов (подстрока, без учёта регистра)."""
     out, seen = [], set()
     for n in needles:
