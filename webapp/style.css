@@ -251,3 +251,6 @@ i{font-style:normal}
 .crow2 b.sm{font-weight:600;font-size:14px;line-height:1.3;color:var(--txt);text-align:right;max-width:60%}
 .earn{display:flex;flex-direction:column;gap:2px;margin:6px 0}.earn b{font:700 30px var(--display);color:var(--accent)}.earn span{color:var(--mut);font-size:13px}
 .btn.sm{white-space:nowrap}
+.extv{display:inline-block;padding:4px 12px;border-radius:99px;background:var(--s2);font-weight:600;font-size:13.5px;color:var(--mut)}
+.extv.good{color:var(--good)}.extv.mid{color:var(--mid)}.extv.bad{color:var(--bad)}
+.srcs{display:flex;flex-direction:column;gap:2px;margin:8px 0 4px}.srcs button{text-align:left;color:var(--accent);font-size:13.5px;padding:4px 0}

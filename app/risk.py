@@ -27,7 +27,7 @@ def is_web(url: str) -> bool:
     return bool(host) and host not in ("t.me", "telegram.me") and "." in host
 
 
-def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, url, domain_created, ssl_state, now=None):
+def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, url, domain_created, ssl_state, ext=None, now=None):
     """→ {"score": 0..100, "level": low|mid|high|unknown, "reasons": [{"t": текст, "bad": bool}]}"""
     now = now or int(time.time())
     pts, why = 0, []
@@ -52,6 +52,20 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     if verified:
         pts -= 15
         why.append(("проверено командой каталога", False))
+    # что пишут в сети и как выглядит канал проекта
+    web, tg = (ext or {}).get("web"), (ext or {}).get("tg")
+    if web and web["verdict"] == "negative":
+        pts += 25
+        why.append(("в интернете пишут о проблемах с выплатами", True))
+    elif web and web.get("scam_reports", 0) >= 2:
+        pts += 12
+        why.append((f"в сети есть жалобы: источников {web['scam_reports']}", True))
+    elif web and web["verdict"] == "positive" and web.get("positive_reports", 0) >= 2:
+        pts -= 8
+        why.append(("независимые источники пишут, что проект платит", False))
+    if tg and tg.get("age_days") is not None and tg["age_days"] < 30:
+        pts += 10
+        why.append((f"Telegram-каналу проекта {tg['age_days']} дн.", True))
     # техпризнаки сайта (для Telegram-ботов домена нет)
     if is_web(url):
         if domain_created:

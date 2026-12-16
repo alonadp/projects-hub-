@@ -255,6 +255,7 @@ function paintProject() {
         <div class="bar">${seg(p.paid, 'var(--good)')}${seg(p.unpaid, 'var(--mid)')}${seg(p.scam, 'var(--bad)')}</div></div>
       <div class="hint">Голосуй, только если пробовал сам. Повторное нажатие снимает голос.</div>
     </div>
+    ${extHtml(p)}
     ${siteHtml(p)}
     ${earnHtml(p)}
     ${proofsHtml(p)}
@@ -324,6 +325,24 @@ function siteHtml(p) {
   return `<div class="box"><div class="rrow"><span><b>Что заявляет проект</b></span></div>
     ${rows.map(([a, b]) => `<div class="crow2"><span>${a}</span><b class="sm">${b}</b></div>`).join('')}${how}
     <div class="hint">Бот прочитал сайт проекта. Это слова самого проекта, мы их не проверяли.</div></div>`;
+}
+function extHtml(p) {
+  const x = p.ext; if (!x) return '';
+  const w = x.web, t = x.tg, parts = [];
+  const V = { positive: ['good', 'в основном положительно'], mixed: ['mid', 'мнения разные'], negative: ['bad', 'пишут о проблемах'], no_data: ['', 'независимых данных не нашли'] };
+  if (w) {
+    const [cls, lbl] = V[w.verdict];
+    parts.push(`<div class="extv ${cls}">${lbl}</div>${w.summary ? `<p class="desc" style="margin:6px 0 0">${esc(w.summary)}</p>` : ''}`);
+    if (w.sources && w.sources.length) parts.push(`<div class="srcs">${w.sources.map(r => `<button data-act="link" data-url="${esc(r.url)}">${esc(r.title)} ${ic('out', 12)}</button>`).join('')}</div>`);
+  }
+  if (t) {
+    const age = t.age_days == null ? '' : t.age_days >= 365 ? `, канал ${Math.floor(t.age_days / 365)} г.` : `, канал ${t.age_days} дн.`;
+    parts.push(`<div class="crow2"><span>Telegram-канал @${esc(t.username)}</span><b class="sm">${(t.subs || 0).toLocaleString('ru-RU')} подп.${age}</b></div>
+      <div class="crow2"><span>Постов за 30 дней</span><b class="sm">${t.posts_30d}</b></div>`);
+  }
+  const d = x.ts ? Math.max(0, Math.floor((Date.now() / 1000 - x.ts) / 86400)) : null;
+  return `<div class="box"><div class="rrow"><span><b>Что пишут в сети</b></span></div>${parts.join('')}
+    <div class="hint">Найдено автоматически${d != null ? `, обновлено ${d ? d + ' дн. назад' : 'сегодня'}` : ''}. Может быть неточно, проверь источники. Эти данные входят в индекс доверия.</div></div>`;
 }
 function earnHtml(p) {
   const e = p.earn || { n: 0 };

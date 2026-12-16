@@ -117,7 +117,8 @@ MIGRATIONS = {
                  ("ref_orig", "TEXT NOT NULL DEFAULT ''"),
                  ("domain_created", "INTEGER NOT NULL DEFAULT 0"), ("ssl_state", "INTEGER NOT NULL DEFAULT 0"),
                  ("intel_ts", "INTEGER NOT NULL DEFAULT 0"), ("site_info", "TEXT NOT NULL DEFAULT ''"),
-                 ("site_ts", "INTEGER NOT NULL DEFAULT 0")],
+                 ("site_ts", "INTEGER NOT NULL DEFAULT 0"), ("ext_info", "TEXT NOT NULL DEFAULT ''"),
+                 ("ext_ts", "INTEGER NOT NULL DEFAULT 0")],
 }
 
 _db: aiosqlite.Connection | None = None

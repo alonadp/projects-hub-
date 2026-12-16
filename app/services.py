@@ -2,7 +2,7 @@ import json
 import statistics
 import time
 
-from . import db, risk
+from . import db, risk, webintel
 
 BASE = """
 SELECT p.*,
@@ -23,14 +23,20 @@ FROM projects p
 """
 
 
-def trust_score(up, down, paid, unpaid, scam, uptime, online, proofs=0):
+def trust_score(up, down, paid, unpaid, scam, uptime, online, proofs=0, ext=None):
     """Индекс доверия 0..100: голоса 30% + выплаты 45% + аптайм 25%.
+    Если есть внешние данные (поиск в сети, Telegram-канал): голоса 25% + выплаты 35% + аптайм 20% + внешние 20%.
     Сглаживание Лапласа — пока голосов мало, оценка держится около середины."""
     vote = (up + 1) / (up + down + 2)
     paid = paid + proofs  # подтверждённый пруфом отзыв «платит» весит вдвое
     pay = (paid + 1) / (paid + unpaid + 2 * scam + 2)
     upt = (uptime if uptime is not None else 90.0) / 100.0
-    score = round(100 * (0.30 * vote + 0.45 * pay + 0.25 * upt))
+    if ext is None:
+        score = round(100 * (0.30 * vote + 0.45 * pay + 0.25 * upt))
+    else:
+        score = round(100 * (0.25 * vote + 0.35 * pay + 0.20 * upt + 0.20 * ext))
+        if ext < 0.3:
+            score = min(score, 55)  # в сети пишут о проблемах: высокий балл не даём
     total = paid + unpaid + scam
     flag = scam >= 3 and total > 0 and scam / total >= 0.4
     if online == 0:
@@ -45,15 +51,17 @@ def enrich(r: dict, uid: int) -> dict:
     # аптайм сглаживаем: одна случайная неудача не должна ронять оценку (вес «априорных» 5 проверок на 90%)
     n = r["checks_n"] or 0
     smooth = None if r["uptime"] is None else (r["uptime"] * n + 90.0 * 5) / (n + 5)
+    ext = _ext(r.get("ext_info"))
     score, level, flag = trust_score(
-        r["up"], r["down"], r["paid"], r["unpaid"], r["scam"], smooth, r["online"], r["proofs"]
+        r["up"], r["down"], r["paid"], r["unpaid"], r["scam"], smooth, r["online"], r["proofs"],
+        webintel.ext_score(ext)
     )
     now = int(time.time())
     rk = risk.compute(up=r["up"], down=r["down"], paid=r["paid"], unpaid=r["unpaid"], scam=r["scam"], proofs=r["proofs"],
                       uptime=smooth, online=r["online"], verified=bool(r["verified"]), url=r["url"],
-                      domain_created=r["domain_created"], ssl_state=r["ssl_state"], now=now)
+                      domain_created=r["domain_created"], ssl_state=r["ssl_state"], ext=ext, now=now)
     return {
-        "site": _site(r.get("site_info")),
+        "site": _site(r.get("site_info")), "ext": ext,
         "risk": rk, "domain_created": r["domain_created"],
         "id": r["id"], "name": r["name"], "category": r["category"],
         "short_desc": r["short_desc"], "description": r["description"],
@@ -71,6 +79,14 @@ def enrich(r: dict, uid: int) -> dict:
         "featured": r["featured_until"] > now, "featured_until": r["featured_until"],
         "has_owner": bool(r["owner_id"]), "is_owner": bool(r["owner_id"]) and r["owner_id"] == uid,
     }
+
+
+def _ext(raw) -> dict | None:
+    try:
+        d = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    return d if d and (d.get("web") or d.get("tg")) else None
 
 
 def _site(raw) -> dict | None:

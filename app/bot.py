@@ -19,7 +19,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import config, db, ingest, jobs, monitor, services, siteinfo, social
+from . import config, db, ingest, jobs, monitor, services, siteinfo, social, webintel
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -103,6 +103,7 @@ async def notify_admins_new_project(pid: int) -> None:
 async def _analyze_quiet(pid: int) -> None:
     try:
         await siteinfo.analyze(pid)
+        await webintel.analyze(pid)
     except Exception:
         log.exception("site analyze %s", pid)
 
@@ -490,7 +491,7 @@ async def cmd_backup(m: Message):
 
 @router.message(Command("analyze"))
 async def cmd_analyze(m: Message, command: CommandObject):
-    """/analyze id — прочитать сайт проекта ИИ и сохранить заявленные условия"""
+    """/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети и сохранить заявленные условия"""
     if not is_admin(m.from_user.id):
         return
     arg = (command.args or "").strip()
@@ -502,6 +503,29 @@ async def cmd_analyze(m: Message, command: CommandObject):
             "no_page": "Не получилось прочитать сайт (закрыт, пустой или недоступен).", "no_data": "ИИ не ответил, попробуй позже.",
             "skip": "Проект не найден."}[r]
     await m.answer(text)
+
+
+@router.message(Command("web"))
+async def cmd_web(m: Message, command: CommandObject):
+    """/web id — собрать отзывы из интернета и данные Telegram-канала по проекту"""
+    if not is_admin(m.from_user.id):
+        return
+    arg = (command.args or "").strip()
+    if not arg.isdigit():
+        return await m.answer("Формат: <code>/web id_проекта</code>")
+    await bot.send_chat_action(m.chat.id, "typing")
+    r = await webintel.analyze(int(arg), force=True)
+    p = await services.get_project(int(arg), 0)
+    if r != "ok" or not p or not p["ext"]:
+        return await m.answer({"no_key": "Не задан ANTHROPIC_API_KEY и нет входа Telethon.", "no_data": "Ничего не получилось найти, попробую снова завтра.",
+                               "skip": "Проект не найден."}.get(r, "Не вышло."))
+    w, t = p["ext"].get("web"), p["ext"].get("tg")
+    lines = [f"🌐 <b>{e(p['name'])}</b>: доверие теперь {p['trust']}/100, риск {p['risk']['score']}/100"]
+    if w:
+        lines.append(f"В сети: {w['verdict']}. {e(w['summary'])}")
+    if t:
+        lines.append(f"Канал @{e(t['username'])}: {t['subs']} подписчиков, {t['age_days']} дн., постов за 30 дней: {t['posts_30d']}")
+    await m.answer("\n".join(lines), disable_web_page_preview=True)
 
 
 @router.message(Command("digest"))
@@ -665,7 +689,7 @@ async def cmd_admin(m: Message):
     await m.answer(
         "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
         "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
-        "/pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
+        "/pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
 
 

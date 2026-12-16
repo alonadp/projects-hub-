@@ -8,9 +8,11 @@ from . import config, ingest
 from .bot import notify_admins_ingested
 
 log = logging.getLogger("userbot")
+CLIENT = None  # подключённый Telethon-клиент, им пользуется webintel для статистики каналов
 
 
 async def run_userbot() -> None:
+    global CLIENT
     if not (config.TG_API_ID and config.TG_API_HASH and config.SOURCE_CHANNELS):
         return
     from telethon import TelegramClient, events
@@ -23,6 +25,7 @@ async def run_userbot() -> None:
                 log.warning("Telethon: нет входа. Выполни на сервере: python -m scripts.tg_login")
                 await client.disconnect()
                 return
+            CLIENT = client
             try:
                 os.chmod(config.SESSION_PATH + ".session", 0o600)
             except OSError:
@@ -51,5 +54,6 @@ async def run_userbot() -> None:
         except asyncio.CancelledError:
             raise
         except Exception:
+            CLIENT = None
             log.exception("userbot crashed, restart in 60s")
             await asyncio.sleep(60)
