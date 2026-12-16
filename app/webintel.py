@@ -250,6 +250,7 @@ async def free_web_report(name: str, url: str) -> dict | None:
 
 
 # ───────────── посты в Telegram (поиск по публичным каналам через вход Telethon) ─────────────
+WD_RE = re.compile(r"вывод|вывел|вывес|выплат|платит|платят|withdraw|payout|paid|заплат", re.I)
 PROMO_RE = re.compile(r"(?:ref|invite|start|[?&]id=|[?&]r=|реф|регистрируй|переходи|жми|заходи|присоединяйся)", re.I)
 
 
@@ -258,14 +259,18 @@ def classify_posts(msgs: list[dict], needles) -> dict:
     независимым подтверждением они не считаются."""
     needles = [needles] if isinstance(needles, str) else list(needles)
     needles = [n.lower() for n in needles if n]
-    neg = pos = promo = used = 0
+    rxs = [re.compile(re.escape(n)) if re.search(r"[./@]", n) else re.compile(r"(?<!\w)" + re.escape(n) + r"(?!\w)") for n in needles]
+    neg = pos = promo = used = wd = 0
     src, seen = [], set()
     for m in msgs:
         t = ((m.get("text") or "") + " " + (m.get("links") or "")).lower()
-        if not any(n in t for n in needles) or m.get("url") in seen:
+        hit = next((mm for mm in (r.search(t) for r in rxs) if mm), None)
+        key = m.get("url") or (m.get("chan"), (m.get("text") or "")[:40])
+        if not hit or key in seen:
             continue
-        seen.add(m.get("url"))
+        seen.add(key)
         used += 1
+        wd += bool(WD_RE.search(t))
         clean = t
         for ph in NEG_NEAR_NO:
             clean = clean.replace(ph, " ")
@@ -280,18 +285,27 @@ def classify_posts(msgs: list[dict], needles) -> dict:
         pos += tone == "pos"
         promo += tone == "promo"
         if m.get("url"):
-            src.append({"url": m["url"], "title": ((m.get("chan") or "Telegram") + ": " + (m.get("text") or "")[:60].replace("\n", " ")), "tone": tone})
+            raw = (m.get("text") or "").replace("\n", " ")
+            i = raw.lower().find(t[hit.start():hit.end()]) if hit.start() < len(raw) else -1
+            i = max(0, i - 50) if i >= 0 else 0
+            src.append({"url": m["url"], "title": (m.get("chan") or "Telegram") + ": " + raw[i:i + 110], "tone": tone})
     order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3, "promo": 4}
     src.sort(key=lambda x: order[x["tone"]])
-    return {"found": used, "neg": neg, "pos": pos, "promo": promo, "sources": src[:4]}
+    return {"found": used, "neg": neg, "pos": pos, "promo": promo, "wd": wd, "sources": src[:5]}
 
 
-def _needles(name: str, host: str) -> list[str]:
-    """Что искать в постах: для сайта домен, для бота или канала @имя и t.me/имя."""
+def _aliases(name: str, host: str) -> tuple[list[str], list[str]]:
+    """(чем помечать упоминания, слова для тематических запросов).
+    Для бота или канала это @имя и t.me/имя, для сайта домен и его короткое имя."""
     if host.startswith("t.me/"):
         n = host.split("/", 1)[1]
-        return [f"t.me/{n}", f"@{n}"] if n else []
-    return [host]
+        return ([f"t.me/{n}", f"@{n}"] + ([n] if len(n) >= 5 else []), [n] if n else [])
+    label = host.split(".")[0] if host else ""
+    words = [w for w in dict.fromkeys([label, (name or "").lower()]) if len(w) >= 4 and " " not in w][:2] or [host]
+    return ([host] + [w for w in words if len(w) >= 5 and w != host], words)
+
+
+TOPICS = ("вывод", "выплата", "не платит", "скам", "отзывы", "withdraw")
 
 
 async def _public_posts(client, q: str) -> list[tuple]:
@@ -321,10 +335,12 @@ async def tg_posts(name: str, host: str) -> dict | None:
     None, если вход Telethon не настроен или поиск не удался."""
     from . import userbot
     client = userbot.CLIENT
-    needles = _needles(name, host)
+    needles, words = _aliases(name, host)
     if not client or not needles:
         return None
-    queries_ = needles + ([name] if host.startswith("t.me/") and len(name) >= 5 else [])
+    mention_q = [q for q in needles if re.search(r"[./@]", q)][:2] or needles[:1]
+    topic_q = [f"{w} {tp}" for w in words[:1] for tp in TOPICS]
+    queries_ = mention_q + topic_q
     msgs, seen = [], set()
 
     def add(text, links, user, mid, cid):
@@ -337,10 +353,10 @@ async def tg_posts(name: str, host: str) -> dict | None:
         msgs.append({"text": text, "links": links, "url": f"https://t.me/{user}/{mid}" if user else "", "chan": f"@{user}" if user else ""})
 
     try:
-        for q in queries_[:3]:
+        for qi, q in enumerate(queries_[:9]):
             # 1) поиск по всем публичным постам Telegram (даёт несколько бесплатных запросов в день)
             try:
-                for t_, l_, u_, i_, c_ in await _public_posts(client, q):
+                for t_, l_, u_, i_, c_ in (await _public_posts(client, q) if qi < 2 else []):
                     add(t_, l_, u_, i_, c_)
             except Exception:
                 log.info("public posts search unavailable", exc_info=True)
@@ -350,7 +366,7 @@ async def tg_posts(name: str, host: str) -> dict | None:
                 links += [getattr(b, "url", "") or "" for b in (getattr(m, "buttons", None) or [])] if getattr(m, "buttons", None) else []
                 chat = getattr(m, "chat", None)
                 add(getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chat, "username", None), m.id, getattr(chat, "id", 0))
-            await asyncio.sleep(1)
+            await asyncio.sleep(0.7)
     except Exception:
         log.warning("telegram search failed", exc_info=True)
         return None
@@ -366,7 +382,7 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
         return web
     web = dict(web) if web else {"verdict": "no_data", "summary": "", "scam_reports": 0, "positive_reports": 0, "sources": [],
                                   "checked": 0, "mode": "free"}
-    web["tg_posts"] = {k: tgp[k] for k in ("found", "neg", "pos", "promo")}
+    web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd")}
     web.pop("search_failed", None) if tgp["found"] else None
     web["scam_reports"] = min(20, web.get("scam_reports", 0) + tgp["neg"])
     web["positive_reports"] = min(20, web.get("positive_reports", 0) + tgp["pos"])
@@ -376,9 +392,9 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
         web["verdict"] = ("no_data" if used < 2 else "negative" if n >= 2 and n >= 2 * g else "positive" if g >= 2 and g >= 2 * n
                           else "mixed" if n and g else "no_data")
     if tgp["found"]:
-        extra = f" В Telegram найдено постов: {tgp['found']}, жалоб: {tgp['neg']}" + (f", похоже на рекламу: {tgp['promo']}" if tgp["promo"] else "") + "."
+        extra = f" В Telegram найдено постов: {tgp['found']}, жалоб: {tgp['neg']}" + (f", про выводы: {tgp['wd']}" if tgp.get("wd") else "") + (f", похоже на рекламу: {tgp['promo']}" if tgp["promo"] else "") + "."
         web["summary"] = (web.get("summary", "").replace(" Упрощённая проверка без ИИ.", "") + extra + (" Упрощённая проверка без ИИ." if web.get("mode") == "free" else "")).strip()
-    web["sources"] = (tgp["sources"][:3] + web.get("sources", []))[:8]
+    web["sources"] = (tgp["sources"][:5] + web.get("sources", []))[:9]
     return web
 
 
