@@ -2,6 +2,7 @@
 Это эвристика по открытым признакам, а не вердикт: она показывает причины, а не ставит «точный» диагноз."""
 import asyncio
 import logging
+import re
 import ssl
 import time
 from urllib.parse import urlsplit
@@ -25,6 +26,28 @@ def registrable(host: str) -> str:
 def is_web(url: str) -> bool:
     host = urlsplit(url).netloc.lower().removeprefix("www.")
     return bool(host) and host not in ("t.me", "telegram.me") and "." in host
+
+
+def age_text(days: int) -> str:
+    if days < 60:
+        return f"{days} дн."
+    if days < 730:
+        return f"{days // 30} мес."
+    y, m = divmod(days, 365)
+    m //= 30
+    return f"{y} г." + (f" {m} мес." if m else "")
+
+
+def domain_info(url: str, created: int, now: int | None = None) -> dict | None:
+    """Блок «домен» для интерфейса: хост, дата регистрации, возраст. None для Telegram-ссылок."""
+    if not is_web(url):
+        return None
+    now = now or int(time.time())
+    host = registrable(urlsplit(url).netloc.lower().split(":")[0])
+    if not created:
+        return {"host": host, "created": 0, "age_days": None, "age": None}
+    days = max(0, (now - created) // DAY)
+    return {"host": host, "created": created, "age_days": days, "age": age_text(days)}
 
 
 def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, url, domain_created, ssl_state, ext=None, now=None):
@@ -70,18 +93,24 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     if is_web(url):
         if domain_created:
             age = (now - domain_created) // DAY
+            at = age_text(age)
             if age < 30:
                 pts += 25
-                why.append((f"домену всего {age} дн.", True))
+                why.append((f"домену всего {at}: проект появился только что", True))
             elif age < 90:
                 pts += 15
-                why.append((f"домену {age} дн., он совсем молодой", True))
+                why.append((f"домену {at}, он совсем молодой", True))
             elif age < 365:
                 pts += 5
-                why.append((f"домену {age} дн., меньше года", True))
+                why.append((f"домену {at}, меньше года", True))
             elif age >= 3 * 365:
                 pts -= 5
-                why.append((f"домену больше {age // 365} лет", False))
+                why.append((f"домену {at}, он давно в сети", False))
+            else:
+                why.append((f"возраст домена {at}", False))
+        else:
+            pts += 3
+            why.append(("возраст домена скрыт или не удалось определить", True))
         if ssl_state == -1:
             pts += 15
             why.append(("проблема с сертификатом HTTPS", True))
@@ -107,19 +136,78 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
 
 
 # ───────────── сбор данных о домене ─────────────
+_BOOT: dict = {}
+_DATE_RE = re.compile(r"(?im)^\s*(?:creation date|created|created on|registered|registered on|domain registration date|registration time|"
+                      r"created date|domain_dateregistration|first registered)\s*[:.]*\s*(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4}|\d{4}\.\d{2}\.\d{2})")
+
+
+def _parse_date(v: str) -> int:
+    from datetime import datetime, timezone
+    v = v.strip()
+    for f in ("%Y-%m-%d", "%d.%m.%Y", "%Y.%m.%d"):
+        try:
+            ts = int(datetime.strptime(v[:10], f).replace(tzinfo=timezone.utc).timestamp())
+            return ts if 631152000 < ts <= time.time() + 86400 else 0  # после 1990 и не из будущего
+        except ValueError:
+            continue
+    return 0
+
+
+def _rdap_created(data: dict) -> int:
+    from datetime import datetime
+    for ev in data.get("events", []):
+        if ev.get("eventAction") in ("registration", "created"):
+            try:
+                return int(datetime.fromisoformat(ev["eventDate"].replace("Z", "+00:00")).timestamp())
+            except (KeyError, ValueError):
+                pass
+    return 0
+
+
+async def _whois43(domain: str) -> int:
+    """Запасной путь: классический whois по порту 43 (сначала у IANA узнаём нужный сервер)."""
+    async def ask(server: str, q: str) -> str:
+        r, w = await asyncio.wait_for(asyncio.open_connection(server, 43), 10)
+        w.write((q + "\r\n").encode())
+        await w.drain()
+        data = await asyncio.wait_for(r.read(60000), 15)
+        w.close()
+        return data.decode("utf-8", "ignore")
+    try:
+        ref = re.search(r"(?im)^refer:\s*(\S+)", await ask("whois.iana.org", domain))
+        text = await ask(ref.group(1) if ref else "whois.iana.org", domain)
+        m = _DATE_RE.search(text)
+        return _parse_date(m.group(1)) if m else 0
+    except Exception:
+        return 0
+
+
 async def whois_created(client: httpx.AsyncClient, domain: str) -> int:
-    """Дата регистрации домена через RDAP (rdap.org перенаправляет к нужному реестру). 0 — не узнали."""
+    """Дата регистрации домена. Пробуем по очереди: rdap.org, RDAP реестра по списку IANA, whois :43. 0 — не узнали."""
     try:
         r = await client.get(f"https://rdap.org/domain/{domain}", follow_redirects=True, timeout=20)
-        if r.status_code != 200:
-            return 0
-        for ev in r.json().get("events", []):
-            if ev.get("eventAction") == "registration":
-                from datetime import datetime
-                return int(datetime.fromisoformat(ev["eventDate"].replace("Z", "+00:00")).timestamp())
+        if r.status_code == 200:
+            ts = _rdap_created(r.json())
+            if ts:
+                return ts
     except Exception:
-        log.debug("rdap failed for %s", domain)
-    return 0
+        log.debug("rdap.org failed for %s", domain)
+    try:
+        if not _BOOT:
+            b = await client.get("https://data.iana.org/rdap/dns.json", timeout=20)
+            for rule in b.json().get("services", []):
+                for tld in rule[0]:
+                    _BOOT[tld] = rule[1][0]
+        base = _BOOT.get(domain.rsplit(".", 1)[-1])
+        if base:
+            r = await client.get(f"{base.rstrip('/')}/domain/{domain}", follow_redirects=True, timeout=20)
+            if r.status_code == 200:
+                ts = _rdap_created(r.json())
+                if ts:
+                    return ts
+    except Exception:
+        log.debug("rdap bootstrap failed for %s", domain)
+    return await _whois43(domain)
 
 
 async def ssl_check(host: str) -> int:

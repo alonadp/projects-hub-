@@ -45,7 +45,8 @@ def clean_web(d: dict, found: dict[str, str], own_host: str) -> dict | None:
         if isinstance(u, str) and u in found and _host(u) != own_host and len(src) < 5:
             src.append({"url": u, "title": (found[u] or _host(u))[:90]})
     return {"verdict": d["verdict"], "summary": str(d.get("summary") or "").strip()[:240],
-            "scam_reports": num(d.get("scam_reports")), "positive_reports": num(d.get("positive_reports")), "sources": src}
+            "scam_reports": num(d.get("scam_reports")), "positive_reports": num(d.get("positive_reports")), "sources": src,
+            "checked": len([u for u in found if _host(u) != own_host])}
 
 
 async def web_report(name: str, url: str) -> dict | None:
@@ -85,19 +86,37 @@ async def web_report(name: str, url: str) -> dict | None:
 
 
 # ───────────── бесплатный режим: поиск DuckDuckGo + подсчёт слов ─────────────
-NEG = ("не платит", "не платят", "не выплачивает", "не выплатил", "не вывод", "развод", "лохотрон", "обман", "скам", "scam", "fraud",
+NEG = ("не вывел", "не вывела", "не смог вывести", "не смогла вывести", "не платит", "не платят", "не выплачивает", "не выплатил", "не вывод", "развод", "лохотрон", "обман", "скам", "scam", "fraud",
        "не получилось вывести", "заблокировал", "заблокировали", "кидают", "кинули", "пирамида", "not paying", "didn't pay", "ripoff")
 POS = ("платит", "выплатил", "выплатили", "вывел", "вывела", "вывод пришёл", "вывод пришел", "реально платит", "paying", "legit", "paid me", "получил выплату")
 NEG_NEAR_NO = ("не скам", "не развод", "не лохотрон", "not a scam", "not scam", "не обман")
 
 
+def mention_windows(text: str, name: str, host: str, width: int = 260, cap: int = 2500) -> str:
+    """Куски страницы вокруг упоминаний проекта: тон страницы оцениваем только по ним, а не по всей странице."""
+    low = text.lower()
+    keys = [k for k in {name.lower(), host.lower(), host.lower().split(".")[0] if len(host.split(".")[0]) >= 5 else ""} if k]
+    spans = []
+    for k in keys:
+        for m in re.finditer(re.escape(k), low):
+            spans.append((max(0, m.start() - width), min(len(low), m.end() + width)))
+            if len(spans) >= 12:
+                break
+    out, last = [], -1
+    for a, b in sorted(spans):
+        if a <= last:
+            continue
+        out.append(text[a:b])
+        last = b
+    return " … ".join(out)[:cap]
+
+
 def classify_results(results: list[dict], name: str, host: str) -> dict:
-    """Грубая оценка без ИИ: считаем в заголовках и описаниях найденных страниц слова про обман и про выплаты.
+    """Грубая оценка без ИИ: считаем слова про обман и про выплаты в найденных страницах (или в кусках вокруг упоминаний проекта).
     Берём только страницы, где упомянут проект, и не его собственный сайт."""
     key_name, key_host = name.lower(), host.lower()
     neg = pos = used = 0
-    neg_src, pos_src, any_src = [], [], []
-    seen = set()
+    pages, seen = [], set()
     for r in results:
         url = r.get("href") or r.get("url") or ""
         title, body = r.get("title") or "", r.get("body") or ""
@@ -118,12 +137,8 @@ def classify_results(results: list[dict], name: str, host: str) -> dict:
         g = any(w in pos_text for w in POS)
         neg += n
         pos += g
-        item = {"url": url, "title": title[:90] or _host(url)}
-        if n:
-            neg_src.append(item)
-        if g:
-            pos_src.append(item)
-        any_src.append(item)
+        tone = "neg" if n and not g else "pos" if g and not n else "mixed" if n and g else "neu"
+        pages.append({"url": url, "title": (title[:90] or _host(url)), "tone": tone})
     if used < 2:
         verdict = "no_data"
     elif neg >= 2 and neg >= 2 * pos:
@@ -134,33 +149,77 @@ def classify_results(results: list[dict], name: str, host: str) -> dict:
         verdict = "mixed"
     else:
         verdict = "no_data"
-    src = (neg_src if verdict == "negative" else pos_src if verdict == "positive" else neg_src[:2] + pos_src[:3] or any_src)[:5]
+    order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3}
+    src = sorted(pages, key=lambda x: order[x["tone"]])[:6]
     summary = {"no_data": f"Независимых упоминаний найдено мало ({used}), выводов не делаем.",
-               "negative": f"В выдаче поиска чаще встречаются жалобы: {neg} из {used} страниц с упоминанием проекта.",
-               "positive": f"В выдаче поиска чаще встречаются подтверждения выплат: {pos} из {used} страниц с упоминанием проекта.",
+               "negative": f"В сети чаще встречаются жалобы: {neg} из {used} найденных страниц с упоминанием проекта.",
+               "positive": f"В сети чаще встречаются подтверждения выплат: {pos} из {used} найденных страниц с упоминанием проекта.",
                "mixed": f"Мнения разные: жалобы на {neg} страницах, подтверждения выплат на {pos} из {used}."}[verdict]
     return {"verdict": verdict, "summary": summary + " Упрощённая проверка без ИИ.", "scam_reports": min(neg, 20),
-            "positive_reports": min(pos, 20), "sources": src, "mode": "free"}
+            "positive_reports": min(pos, 20), "sources": src, "checked": used, "mode": "free"}
 
 
-def _ddg(query: str) -> list[dict]:
+def _ddg(query: str, backend: str = "auto") -> list[dict]:
     from ddgs import DDGS
-    return DDGS().text(query, region="ru-ru", max_results=10) or []
+    return DDGS().text(query, region="ru-ru", max_results=10, backend=backend) or []
+
+
+def queries(name: str, host: str) -> list[str]:
+    return [f'"{name}" отзывы', f'"{name}" развод скам не платит', f'"{name}" платит ли вывод средств',
+            f'{host} отзывы', f'{host} scam OR обман', f'"{name}" reviews legit or scam', f'"{name}" обзор статья']
+
+
+async def _search(q: str) -> list[dict]:
+    import asyncio
+    for backend in ("auto", "brave", "bing", "yandex"):  # если один поисковик ограничил запросы, пробуем следующий
+        try:
+            res = await asyncio.to_thread(_ddg, q, backend)
+            if res:
+                return res
+        except Exception:
+            log.info("search backend %s failed", backend)
+    return []
+
+
+async def _enrich_pages(results: list[dict], name: str, host: str, limit: int = 8) -> None:
+    """Скачивает найденные страницы (безопасно, только публичные адреса) и берёт текст вокруг упоминаний проекта.
+    Так оценка идёт по сути статьи, а не только по заголовку и сниппету."""
+    import asyncio
+    from . import siteinfo
+    cand = [r for r in results if (r.get("href") or "").startswith("http") and _host(r["href"]) != host
+            and host not in _host(r["href"])][:limit]
+    sem = asyncio.Semaphore(4)
+
+    async def one(r):
+        async with sem:
+            try:
+                raw = await asyncio.wait_for(siteinfo.fetch_text(r["href"], 60000), 25)
+            except Exception:
+                return
+        w = mention_windows(raw, name, host)
+        if w:
+            r["body"] = (r.get("body") or "") + " … " + w
+
+    await asyncio.gather(*(one(r) for r in cand))
 
 
 async def free_web_report(name: str, url: str) -> dict | None:
-    """Бесплатный поиск без ключей. Может не сработать, если поисковик ограничил запросы, тогда вернёт None."""
+    """Бесплатный поиск без ключей. Может не сработать, если поисковики ограничили запросы, тогда вернёт None."""
     import asyncio
     host = _host(url)
     results: list[dict] = []
-    for q in (f'"{name}" отзывы выплаты', f'"{name}" развод скам не платит'):
-        try:
-            results += await asyncio.to_thread(_ddg, q)
-        except Exception:
-            log.warning("free search failed for %s", name)
-            break
-        await asyncio.sleep(2)
-    return classify_results(results, name, host) if results else None
+    seen = set()
+    for q in queries(name, host):
+        for r in await _search(q):
+            u = r.get("href") or ""
+            if u and u not in seen:
+                seen.add(u)
+                results.append(r)
+        await asyncio.sleep(1.5)
+    if not results:
+        return None
+    await _enrich_pages(results, name, host)
+    return classify_results(results, name, host)
 
 
 # ───────────── Telegram-канал ─────────────

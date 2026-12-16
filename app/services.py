@@ -63,6 +63,7 @@ def enrich(r: dict, uid: int) -> dict:
     return {
         "site": _site(r.get("site_info")), "ext": ext,
         "risk": rk, "domain_created": r["domain_created"],
+        "domain": risk.domain_info(r["url"], r["domain_created"], now), "ssl_state": r["ssl_state"],
         "id": r["id"], "name": r["name"], "category": r["category"],
         "short_desc": r["short_desc"], "description": r["description"],
         "url": r["url"], "tg_url": r["tg_url"], "status": r["status"],

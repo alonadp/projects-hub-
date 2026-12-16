@@ -40,7 +40,7 @@ def _public_ip(host: str) -> bool:
     return bool(infos)
 
 
-async def fetch_text(url: str) -> str:
+async def fetch_text(url: str, limit: int = 7000) -> str:
     async with httpx.AsyncClient(timeout=20, follow_redirects=False, headers={"User-Agent": "RadarappsBot/1.0"}) as c:
         for _ in range(4):
             p = urlsplit(url)
@@ -67,7 +67,7 @@ async def fetch_text(url: str) -> str:
     meta = " ".join(re.findall(r'(?is)<meta[^>]+(?:name|property)=["\'](?:description|og:description|og:title)["\'][^>]*content=["\']([^"\']+)', html))
     text = re.sub(r"(?s)<[^>]+>", " ", html)
     text = re.sub(r"&nbsp;|&amp;|&#\d+;", " ", text)
-    return re.sub(r"\s+", " ", meta + " " + text).strip()[:7000]
+    return re.sub(r"\s+", " ", meta + " " + text).strip()[:limit]
 
 
 def _num(v, lo=0, hi=1e9):
@@ -119,7 +119,7 @@ MIN_RE = re.compile(r"(?:мин(?:имальн\w*|\.)?\s*(?:сумма\s*)?(?:д
                     r"\D{0,25}?(\d+(?:[.,]\d+)?)\s*" + CUR + "?", re.I)
 FEE_RE = re.compile(r"(?:комисси\w*|fee)\D{0,20}?(\d+(?:[.,]\d+)?)\s*%", re.I)
 INCOME_RE = re.compile(r"(?:до|up to)\s*[$€]?\s*\d[\d\s.,]*\s*" + CUR + r"?\s*(?:в|per|a|/)\s*(?:день|сутки|час|месяц|day|hour|month)", re.I)
-METHODS = [("TON", "TON"), ("USDT", "USDT"), ("BTC", "Bitcoin|BTC"), ("ETH", "Ethereum|ETH"), ("Карта", "visa|mastercard|банковск\w* карт|карта"),
+METHODS = [("TON", "TON"), ("USDT", "USDT"), ("BTC", "Bitcoin|BTC"), ("ETH", "Ethereum|ETH"), ("Карта", r"visa|mastercard|банковск\w* карт|карта"),
            ("PayPal", "paypal"), ("Payeer", "payeer"), ("FaucetPay", "faucetpay"), ("Qiwi", "qiwi"), ("ЮMoney", "юmoney|yoomoney|юмани")]
 
 

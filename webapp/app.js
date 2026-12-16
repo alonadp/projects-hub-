@@ -269,10 +269,21 @@ function riskHtml(p) {
   return `<div class="box risk">
     <div class="rrow"><span><b>Индекс риска скама</b></span><span class="rsc ${cls}">${r.level === 'unknown' ? '—' : r.score}<small>/100 · ${RISK_LBL[r.level]}</small></span></div>
     <div class="rbar"><i class="${cls}" style="width:${r.level === 'unknown' ? 0 : Math.max(r.score, 3)}%"></i></div>
-    ${rows ? `<ul class="rlist">${rows}</ul>` : ''}
+    <div style="margin-top:8px">${domainHtml(p)}</div>${rows ? `<ul class="rlist">${rows}</ul>` : ''}
     <div class="hint">Считается по отзывам, пруфам, возрасту сайта и доступности. Это подсказка, а не гарантия: вкладывай только то, что не жалко потерять.</div>
     <button class="btn main block" style="margin-top:12px" data-act="scan">${ic('shield', 18)} Проверить на скам</button>
     <button class="btn block" style="margin-top:8px" data-act="calc">${ic('calc', 18)} Калькулятор заработка</button></div>`;
+}
+const TONE = { neg: ['bad', 'жалобы'], pos: ['good', 'платит'], mixed: ['mid', 'спорно'], neu: ['', 'упоминание'] };
+function domainHtml(p) {
+  const d = p.domain;
+  if (!d) return `<div class="crow2"><span>Сайт</span><b class="sm">Telegram, домена нет</b></div>`;
+  const ageCls = d.age_days == null ? 'bad' : d.age_days < 90 ? 'bad' : d.age_days < 365 ? 'mid' : 'good';
+  const reg = d.created ? ` (с ${new Date(d.created * 1000).toLocaleDateString('ru-RU', { month: '2-digit', year: 'numeric' })})` : '';
+  const ssl = p.ssl_state === 1 ? 'есть' : p.ssl_state === -1 ? 'с ошибкой' : 'не проверен';
+  return `<div class="crow2"><span>Домен</span><b class="sm">${esc(d.host)}</b></div>
+    <div class="crow2"><span>Возраст домена</span><b class="sm extv ${ageCls}" style="padding:0;background:none">${d.age ? esc(d.age) + reg : 'не удалось определить'}</b></div>
+    <div class="crow2"><span>HTTPS</span><b class="sm">${ssl}</b></div>`;
 }
 function scanResultHtml(p, meta) {
   const r = p.risk, cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
@@ -281,10 +292,11 @@ function scanResultHtml(p, meta) {
   const w = p.ext && p.ext.web;
   const web = w ? `<div class="crow2" style="display:block"><b class="sm" style="max-width:none;text-align:left">В сети: ${esc(({ positive: 'в основном положительно', mixed: 'мнения разные', negative: 'пишут о проблемах', no_data: 'независимых данных не нашли' })[w.verdict])}</b>
       ${w.summary ? `<div class="muted" style="margin-top:4px">${esc(w.summary)}</div>` : ''}
-      ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${esc(x.title)} ${ic('out', 12)}</button>`).join('')}</div>` : '';
+      ${w.checked != null ? `<div class="hint" style="margin:4px 0">Проверено страниц в сети: ${w.checked}</div>` : ''}
+      ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${x.tone ? `<span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>` : ''}${esc(x.title)} ${ic('out', 12)}</button>`).join('')}</div>` : `<div class="hint">Отзывы в сети найти не удалось: поисковик не ответил. Попробуй позже.</div>`;
   const when = meta && meta.cached ? 'Проверка свежая, показан недавний результат.' : 'Данные только что обновлены.';
   return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
-    <p><b>${verdict}</b></p>${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
+    <p><b>${verdict}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
     <div class="hint">${when} Это автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</div>
     <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;
 }
@@ -359,7 +371,7 @@ function extHtml(p) {
   if (w) {
     const [cls, lbl] = V[w.verdict];
     parts.push(`<div class="extv ${cls}">${lbl}</div>${w.summary ? `<p class="desc" style="margin:6px 0 0">${esc(w.summary)}</p>` : ''}`);
-    if (w.sources && w.sources.length) parts.push(`<div class="srcs">${w.sources.map(r => `<button data-act="link" data-url="${esc(r.url)}">${esc(r.title)} ${ic('out', 12)}</button>`).join('')}</div>`);
+    if (w.sources && w.sources.length) parts.push(`<div class="srcs">${w.sources.map(r => `<button data-act="link" data-url="${esc(r.url)}">${r.tone ? `<b style="opacity:.8">[${TONE[r.tone][1]}]</b> ` : ''}${esc(r.title)} ${ic('out', 12)}</button>`).join('')}</div>`);
   }
   if (t) {
     const age = t.age_days == null ? '' : t.age_days >= 365 ? `, канал ${Math.floor(t.age_days / 365)} г.` : `, канал ${t.age_days} дн.`;
