@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import config, db, services, social
+from . import config, db, risk, services, siteinfo, social, webintel
 from .auth import current_user
 from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
                   notify_admins_proof, notify_users)
@@ -186,6 +186,37 @@ async def favorites(user=Depends(current_user)):
 
 
 # ───────────── комментарии ─────────────
+@router.post("/projects/{pid}/scan")
+async def scan(pid: int, user=Depends(current_user)):
+    """Проверка проекта на скам по кнопке: свежие данные о домене, сертификате, сайте и отзывах в сети.
+    Свежая (до SCAN_CACHE_HOURS часов) проверка отдаётся из кэша и лимит не тратит."""
+    p = await db.q1("SELECT id, scan_ts FROM projects WHERE id=? AND status='approved'", (pid,))
+    if not p:
+        raise HTTPException(404, "Проект не найден")
+    now = int(time.time())
+    if p["scan_ts"] > now - config.SCAN_CACHE_HOURS * 3600:
+        res = await services.get_project(pid, user["id"])
+        res["scan"] = {"cached": True, "ts": p["scan_ts"]}
+        return res
+    if not user["is_admin"]:
+        pro = bool((await db.q1("SELECT pro_until FROM users WHERE id=?", (user["id"],)) or {}).get("pro_until", 0) > now)
+        limit = config.SCAN_PER_DAY_PRO if pro else config.SCAN_PER_DAY
+        used = (await db.q1("SELECT COUNT(*) n FROM scans WHERE user_id=? AND ts>?", (user["id"], now - 86400)))["n"]
+        if used >= limit:
+            raise HTTPException(429, f"Лимит проверок на сегодня исчерпан ({limit})." + ("" if pro else " С PRO их больше."))
+    await db.run("INSERT INTO scans(project_id, user_id, ts) VALUES(?,?,?)", (pid, user["id"], now))
+    await db.run("UPDATE projects SET scan_ts=? WHERE id=?", (now, pid))  # сразу, чтобы параллельные нажатия не дублировали работу
+    try:
+        await asyncio.wait_for(asyncio.gather(
+            risk.intel_project(pid), siteinfo.analyze(pid, force=True), webintel.analyze(pid, force=True),
+            return_exceptions=True), timeout=110)
+    except asyncio.TimeoutError:
+        pass
+    res = await services.get_project(pid, user["id"])
+    res["scan"] = {"cached": False, "ts": now}
+    return res
+
+
 @router.post("/projects/{pid}/earning")
 async def add_earning(pid: int, body: EarnIn, user=Depends(current_user)):
     """Отчёт «сколько реально получил»: один на человека и проект, можно обновить."""

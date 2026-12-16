@@ -137,23 +137,34 @@ async def ssl_check(host: str) -> int:
         return 0
 
 
+async def intel_project(pid: int, client: httpx.AsyncClient | None = None) -> None:
+    """Обновить возраст домена и SSL одного проекта."""
+    p = await db.q1("SELECT id, url, domain_created FROM projects WHERE id=?", (pid,))
+    if not p:
+        return
+    now = int(time.time())
+    if not is_web(p["url"]):
+        await db.run("UPDATE projects SET intel_ts=? WHERE id=?", (now, pid))
+        return
+    host = urlsplit(p["url"]).netloc.lower().split(":")[0]
+    own = client is None
+    client = client or httpx.AsyncClient()
+    try:
+        created = p["domain_created"] or await whois_created(client, registrable(host))
+    finally:
+        if own:
+            await client.aclose()
+    st = await ssl_check(host) if p["url"].startswith("https") else 0
+    await db.run("UPDATE projects SET domain_created=?, ssl_state=?, intel_ts=? WHERE id=?", (created, st, now, pid))
+
+
 async def refresh_intel(limit: int = 60) -> int:
     """Раз в сутки обновляет возраст домена и SSL у проектов, у которых данные старше 7 дней."""
     now = int(time.time())
-    rows = await db.q(
-        "SELECT id, url, domain_created FROM projects WHERE status='approved' AND intel_ts<? ORDER BY intel_ts LIMIT ?",
-        (now - 7 * DAY, limit))
-    n = 0
+    rows = await db.q("SELECT id FROM projects WHERE status='approved' AND intel_ts<? ORDER BY intel_ts LIMIT ?",
+                      (now - 7 * DAY, limit))
     async with httpx.AsyncClient() as client:
         for p in rows:
-            if not is_web(p["url"]):
-                await db.run("UPDATE projects SET intel_ts=? WHERE id=?", (now, p["id"]))
-                continue
-            host = urlsplit(p["url"]).netloc.lower().split(":")[0]
-            created = p["domain_created"] or await whois_created(client, registrable(host))
-            st = await ssl_check(host) if p["url"].startswith("https") else 0
-            await db.run("UPDATE projects SET domain_created=?, ssl_state=?, intel_ts=? WHERE id=?",
-                         (created, st, now, p["id"]))
-            n += 1
+            await intel_project(p["id"], client)
             await asyncio.sleep(1)
-    return n
+    return len(rows)

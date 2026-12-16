@@ -99,6 +99,10 @@ CREATE TABLE IF NOT EXISTS earnings(              -- сколько челове
   amount REAL NOT NULL, days INTEGER NOT NULL, ts INTEGER NOT NULL,
   PRIMARY KEY(project_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS scans(                 -- проверки «на скам» по кнопке (лимиты и учёт)
+  project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scans_user ON scans(user_id, ts);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL, kind TEXT NOT NULL, project_id INTEGER,
@@ -118,7 +122,7 @@ MIGRATIONS = {
                  ("domain_created", "INTEGER NOT NULL DEFAULT 0"), ("ssl_state", "INTEGER NOT NULL DEFAULT 0"),
                  ("intel_ts", "INTEGER NOT NULL DEFAULT 0"), ("site_info", "TEXT NOT NULL DEFAULT ''"),
                  ("site_ts", "INTEGER NOT NULL DEFAULT 0"), ("ext_info", "TEXT NOT NULL DEFAULT ''"),
-                 ("ext_ts", "INTEGER NOT NULL DEFAULT 0")],
+                 ("ext_ts", "INTEGER NOT NULL DEFAULT 0"), ("scan_ts", "INTEGER NOT NULL DEFAULT 0")],
 }
 
 _db: aiosqlite.Connection | None = None

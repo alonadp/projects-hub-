@@ -271,7 +271,33 @@ function riskHtml(p) {
     <div class="rbar"><i class="${cls}" style="width:${r.level === 'unknown' ? 0 : Math.max(r.score, 3)}%"></i></div>
     ${rows ? `<ul class="rlist">${rows}</ul>` : ''}
     <div class="hint">Считается по отзывам, пруфам, возрасту сайта и доступности. Это подсказка, а не гарантия: вкладывай только то, что не жалко потерять.</div>
-    <button class="btn block" style="margin-top:10px" data-act="calc">${ic('calc', 18)} Калькулятор заработка</button></div>`;
+    <button class="btn main block" style="margin-top:12px" data-act="scan">${ic('shield', 18)} Проверить на скам</button>
+    <button class="btn block" style="margin-top:8px" data-act="calc">${ic('calc', 18)} Калькулятор заработка</button></div>`;
+}
+function scanResultHtml(p, meta) {
+  const r = p.risk, cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
+  const verdict = { low: 'Явных признаков скама не найдено', mid: 'Есть тревожные признаки, будь осторожен', high: 'Высокий риск скама, лучше не вкладывать', unknown: 'Данных пока мало для уверенной оценки' }[r.level];
+  const rows = r.reasons.map(x => `<li class="${x.bad ? 'bad' : 'ok'}">${x.bad ? '!' : '✓'} ${esc(x.t)}</li>`).join('');
+  const w = p.ext && p.ext.web;
+  const web = w ? `<div class="crow2" style="display:block"><b class="sm" style="max-width:none;text-align:left">В сети: ${esc(({ positive: 'в основном положительно', mixed: 'мнения разные', negative: 'пишут о проблемах', no_data: 'независимых данных не нашли' })[w.verdict])}</b>
+      ${w.summary ? `<div class="muted" style="margin-top:4px">${esc(w.summary)}</div>` : ''}
+      ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${esc(x.title)} ${ic('out', 12)}</button>`).join('')}</div>` : '';
+  const when = meta && meta.cached ? 'Проверка свежая, показан недавний результат.' : 'Данные только что обновлены.';
+  return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
+    <p><b>${verdict}</b></p>${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
+    <div class="hint">${when} Это автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</div>
+    <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;
+}
+async function runScan() {
+  showSheet(`<h3>Проверка на скам</h3><div class="scanwait"><i class="spin"></i><p class="muted">Проверяю домен, сертификат, сайт проекта и отзывы в интернете. Это может занять до минуты.</p></div>`);
+  try {
+    const p = await api(`/projects/${S.pid}/scan`, { method: 'POST' });
+    const meta = p.scan; delete p.scan;
+    S.project = p; syncItem(p);
+    const box = $('.sheet-box'); if (!box) return;
+    box.innerHTML = `<h3>Проверка на скам</h3>${scanResultHtml(p, meta)}`;
+    paintProject();
+  } catch (e) { closeSheet(); toast(e.message); }
 }
 function calcSheet() {
   showSheet(`<h3>Калькулятор заработка</h3>
@@ -584,6 +610,7 @@ const actions = {
   },
   proofsheet: () => proofSheet(),
   calc: () => calcSheet(),
+  scan: () => runScan(),
   earnsheet: () => earnSheet(),
   sendearn: async () => {
     const amount = parseFloat($('#e_amount').value), days = parseInt($('#e_days').value, 10);
