@@ -19,7 +19,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import config, db, ingest, monitor, services, social
+from . import config, db, ingest, jobs, monitor, services, social
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -460,6 +460,43 @@ async def cmd_owner(m: Message, command: CommandObject):
     await m.answer("Готово.")
 
 
+@router.message(Command("dash"))
+async def cmd_dash(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    await m.answer(await jobs.dashboard_text())
+
+
+@router.message(Command("backup"))
+async def cmd_backup(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    try:
+        path = await jobs.make_backup()
+        with open(path, "rb") as f:
+            await m.answer_document(BufferedInputFile(f.read(), path.rsplit("/", 1)[-1]), caption="💾 Бэкап базы")
+    except Exception:
+        log.exception("backup")
+        await m.answer("Не получилось, смотри логи сервера.")
+
+
+@router.message(Command("digest"))
+async def cmd_digest(m: Message, command: CommandObject):
+    """/digest — показать Топ-5 тебе; /digest send — опубликовать в DIGEST_CHAT."""
+    if not is_admin(m.from_user.id):
+        return
+    if (command.args or "").strip() == "send":
+        if not config.DIGEST_CHAT:
+            return await m.answer("Канал не задан: добавь DIGEST_CHAT в .env.")
+        try:
+            r = await jobs.send_digest(bot)
+        except Exception as ex:
+            return await m.answer(f"Не вышло опубликовать: {e(ex)}. Бот должен быть админом канала.")
+        return await m.answer("Опубликовано." if r == "channel" else "Пока нет проектов для подборки.")
+    text = await jobs.top5_text(config.BOT_USERNAME)
+    await m.answer(text or "Пока нет проектов для подборки.", disable_web_page_preview=True)
+
+
 @router.message(Command("sales"))
 async def cmd_sales(m: Message):
     if not is_admin(m.from_user.id):
@@ -559,7 +596,7 @@ async def cmd_admin(m: Message):
     await m.answer(
         "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
         "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
-        "/pending — очередь\n/approveall — опубликовать всё из очереди\n/stats · /sales\n"
+        "/pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
 
 

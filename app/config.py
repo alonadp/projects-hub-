@@ -24,6 +24,7 @@ TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 SOURCE_CHANNELS = [x.strip().lstrip("@").replace("https://t.me/", "") for x in os.getenv("SOURCE_CHANNELS", "").split(",") if x.strip()]
 SESSION_PATH = os.getenv("SESSION_PATH", "data/userbot")
 
+DIGEST_CHAT = os.getenv("DIGEST_CHAT", "").strip()  # канал для автопоста Топ-5, напр. @mychannel (бот — админ)
 BOT_USERNAME = ""  # заполняется при старте бота
 # цены в Telegram Stars (можно менять в .env)
 PRICES = {
