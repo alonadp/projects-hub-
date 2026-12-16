@@ -1,0 +1,55 @@
+"""Чтение каналов-источников через твой Telegram-аккаунт (Telethon). Включается, когда заданы
+TG_API_ID, TG_API_HASH, SOURCE_CHANNELS и сделан вход: python -m scripts.tg_login"""
+import asyncio
+import logging
+import os
+
+from . import config, ingest
+from .bot import notify_admins_ingested
+
+log = logging.getLogger("userbot")
+
+
+async def run_userbot() -> None:
+    if not (config.TG_API_ID and config.TG_API_HASH and config.SOURCE_CHANNELS):
+        return
+    from telethon import TelegramClient, events
+
+    while True:
+        try:
+            client = TelegramClient(config.SESSION_PATH, config.TG_API_ID, config.TG_API_HASH)
+            await client.connect()
+            if not await client.is_user_authorized():
+                log.warning("Telethon: нет входа. Выполни на сервере: python -m scripts.tg_login")
+                await client.disconnect()
+                return
+            try:
+                os.chmod(config.SESSION_PATH + ".session", 0o600)
+            except OSError:
+                pass
+
+            @client.on(events.NewMessage(chats=config.SOURCE_CHANNELS))
+            async def handler(event):
+                try:
+                    msg = event.message
+                    urls = []
+                    for ent, txt in msg.get_entities_text():
+                        name = type(ent).__name__
+                        if name == "MessageEntityTextUrl":
+                            urls.append(ent.url)
+                        elif name == "MessageEntityUrl":
+                            urls.append(txt)
+                    chat = await event.get_chat()
+                    src = f"@{chat.username}" if getattr(chat, "username", None) else getattr(chat, "title", "канал")
+                    res = await ingest.ingest(msg.message or "", urls, src)
+                    await notify_admins_ingested(res)
+                except Exception:
+                    log.exception("userbot handler")
+
+            log.info("Telethon: слушаю каналы %s", ", ".join(config.SOURCE_CHANNELS))
+            await client.run_until_disconnected()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("userbot crashed, restart in 60s")
+            await asyncio.sleep(60)

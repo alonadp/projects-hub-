@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, monitor
+from . import config, db, monitor, userbot
 from .api import router
 from .bot import bot, notify_users, run_bot
 
@@ -16,7 +16,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.init()
-    tasks = [asyncio.create_task(run_bot()), asyncio.create_task(monitor.loop(notify_users))]
+    tasks = [asyncio.create_task(run_bot()), asyncio.create_task(monitor.loop(notify_users)),
+             asyncio.create_task(userbot.run_userbot())]
     yield
     for t in tasks:
         t.cancel()

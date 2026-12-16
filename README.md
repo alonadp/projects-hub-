@@ -68,3 +68,11 @@ webapp/   index.html · style.css · app.js  (vanilla JS)
 Цены в Stars меняются в `.env`: `PRICE_FEATURE_7`, `PRICE_FEATURE_30`, `PRICE_VERIFY`, `PRICE_PRO_30`.
 
 Админ-команды: `/feature <id> <дней>`, `/verify <id>`, `/pro <user_id> <дней>`, `/owner <id проекта> <user_id>`, `/sales`.
+
+
+## Автоимпорт проектов
+
+Перешли боту пост (или текст со ссылкой): ИИ разберёт название, категорию и описание, подставит твою реф-ссылку и пришлёт карточку с кнопкой «Одобрить».
+Источники: пересылка боту, бот-админ в твоём канале, чужие каналы через Telethon (`SOURCE_CHANNELS`, вход: `python -m scripts.tg_login`).
+Нужно в `.env`: `ANTHROPIC_API_KEY` (и для чужих каналов `TG_API_ID`, `TG_API_HASH`, `SOURCE_CHANNELS=chan1,chan2`).
+Команды: `/ref ссылка`, `/refs`, `/unref сайт`, `/approveall`, `/admin`.

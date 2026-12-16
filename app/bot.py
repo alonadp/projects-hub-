@@ -19,7 +19,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import config, db, monitor, services, social
+from . import config, db, ingest, monitor, services, social
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -111,7 +111,7 @@ async def approve_project(pid: int) -> dict | None:
     pro_ids = [r["id"] for r in pro if r["id"] != p["submitted_by"]]
     if pro_ids:
         asyncio.create_task(notify_users(pro_ids, f"🆕 PRO-алерт: в каталоге новый проект <b>{e(p['name'])}</b> · {CAT_NAMES.get(p['category'], '')}\n{e(p['short_desc'])}", pid))
-    if p["submitted_by"]:
+    if p["submitted_by"] and p["submitted_by"] not in config.ADMIN_IDS:
         await notify_users([p["submitted_by"]], f"✅ Твой проект <b>{e(p['name'])}</b> прошёл модерацию и уже в каталоге.", pid)
     return p
 
@@ -471,6 +471,110 @@ async def cmd_sales(m: Message):
     lines = [f"{config.PRODUCT_NAMES.get(r['kind'], r['kind'])}: {r['n']} шт · {r['s']}⭐" for r in rows]
     total = sum(r["s"] for r in rows)
     await m.answer("💰 <b>Продажи</b>\n" + "\n".join(lines) + f"\n\nИтого: <b>{total}⭐</b> (возвраты: {refunded['s']}⭐)")
+
+
+# ───────────── автоимпорт: источники и реф-ссылки ─────────────
+REF_NOTE = {
+    "applied": "💸 твоя реф-ссылка подставлена",
+    "missing": "⚠️ в посте была чужая реф-ссылка, я её убрал. Твоей для этого сайта нет: <code>/ref твоя_ссылка</code>",
+    "none": "ссылка без реф-параметров",
+}
+
+
+async def notify_admins_ingested(res: dict) -> None:
+    if not bot or res.get("status") != "created":
+        return
+    p = await db.q1("SELECT * FROM projects WHERE id=?", (res["pid"],))
+    text = moderation_card(p, None) + f"\n\n{REF_NOTE[res['ref']]}\n📥 {e(res.get('source', ''))}"
+    for admin in config.ADMIN_IDS:
+        try:
+            await bot.send_message(admin, text, reply_markup=moderation_kb(p["id"]), disable_web_page_preview=True)
+        except Exception:
+            log.exception("ingest notify")
+
+
+def msg_urls(m: Message) -> list[str]:
+    text = m.text or m.caption or ""
+    out = []
+    for en in (m.entities or []) + (m.caption_entities or []):
+        if en.type == "text_link" and en.url:
+            out.append(en.url)
+        elif en.type == "url":
+            out.append(en.extract_from(text))
+    return out + ingest.extract_urls(text)
+
+
+@router.channel_post(F.text | F.caption)
+async def on_channel_post(m: Message):
+    """Бот — админ в твоём канале: каждый новый пост разбирается автоматически."""
+    res = await ingest.ingest(m.text or m.caption or "", msg_urls(m), f"канал «{m.chat.title}»")
+    await notify_admins_ingested(res)
+
+
+@router.message(Command("ref"))
+async def cmd_ref(m: Message, command: CommandObject):
+    """/ref <твоя реф-ссылка> — запомнить; дальше она подставляется во все проекты этого сайта"""
+    if not is_admin(m.from_user.id):
+        return
+    link = (command.args or "").strip()
+    if not link or "." not in link:
+        return await m.answer("Формат: <code>/ref https://сайт.com/?r=твойкод</code>\nСсылка запомнится для этого сайта и подставится автоматически.")
+    key, n = await ingest.set_ref_rule(link)
+    await m.answer(f"✅ Реф-ссылка для <b>{e(key)}</b> сохранена. Обновлено проектов в базе: {n}.", disable_web_page_preview=True)
+
+
+@router.message(Command("refs"))
+async def cmd_refs(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    rows = await db.q("SELECT key, link FROM ref_rules ORDER BY key")
+    await m.answer("\n".join(f"• <b>{e(r['key'])}</b> → {e(r['link'])}" for r in rows) or "Реф-ссылок пока нет. Добавь: <code>/ref ссылка</code>",
+                   disable_web_page_preview=True)
+
+
+@router.message(Command("unref"))
+async def cmd_unref(m: Message, command: CommandObject):
+    if not is_admin(m.from_user.id) or not (command.args or "").strip():
+        return
+    await db.run("DELETE FROM ref_rules WHERE key=?", (command.args.strip().lower(),))
+    await m.answer("Удалено. В уже добавленных проектах ссылки остались как есть.")
+
+
+@router.message(Command("approveall"))
+async def cmd_approveall(m: Message):
+    """Опубликовать всю очередь одним нажатием."""
+    if not is_admin(m.from_user.id):
+        return
+    rows = await db.q("SELECT id FROM projects WHERE status='pending'")
+    for r in rows:
+        await approve_project(r["id"])
+    await m.answer(f"✅ Опубликовано: {len(rows)}")
+
+
+@router.message(Command("admin"))
+async def cmd_admin(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    await m.answer(
+        "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
+        "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
+        "/pending — очередь\n/approveall — опубликовать всё из очереди\n/stats · /sales\n"
+        "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
+
+
+@router.message((F.text | F.caption) & (F.chat.type == "private"))
+async def on_admin_post(m: Message):
+    """Админ переслал пост или прислал текст: разбираем и присылаем карточку на проверку."""
+    if not is_admin(m.from_user.id) or (m.text or "").startswith("/"):
+        return
+    await bot.send_chat_action(m.chat.id, "typing")
+    res = await ingest.ingest(m.text or m.caption or "", msg_urls(m), "переслано тобой")
+    if res["status"] == "created":
+        await notify_admins_ingested(res)
+    elif res["status"] == "duplicate":
+        await m.answer("Такой проект уже есть в каталоге или в очереди.")
+    else:
+        await m.answer("Не нашёл здесь проект или ссылку. Нужен пост со ссылкой на сайт, бота или приложение.")
 
 
 async def run_bot() -> None:

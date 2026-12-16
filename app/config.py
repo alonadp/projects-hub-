@@ -14,6 +14,14 @@ MONITOR_INTERVAL_MIN = int(os.getenv("MONITOR_INTERVAL_MIN", "10"))
 FAILS_TO_DOWN = int(os.getenv("FAILS_TO_DOWN", "3"))  # сколько проверок подряд должно упасть
 MAX_SUBMITS_PER_DAY = int(os.getenv("MAX_SUBMITS_PER_DAY", "3"))
 
+# автоимпорт проектов
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+AI_MODEL = os.getenv("AI_MODEL", "claude-haiku-5-5").strip()
+TG_API_ID = int(os.getenv("TG_API_ID", "0") or 0)          # для чтения чужих каналов (my.telegram.org)
+TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
+SOURCE_CHANNELS = [x.strip().lstrip("@").replace("https://t.me/", "") for x in os.getenv("SOURCE_CHANNELS", "").split(",") if x.strip()]
+SESSION_PATH = os.getenv("SESSION_PATH", "data/userbot")
+
 BOT_USERNAME = ""  # заполняется при старте бота
 # цены в Telegram Stars (можно менять в .env)
 PRICES = {

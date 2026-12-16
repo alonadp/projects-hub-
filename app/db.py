@@ -90,6 +90,10 @@ CREATE TABLE IF NOT EXISTS claims(
   status TEXT NOT NULL DEFAULT 'pending', ts INTEGER NOT NULL,
   PRIMARY KEY(project_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS ref_rules(            -- твои реф-ссылки по сайтам
+  key TEXT PRIMARY KEY,                           -- rollercoin.com | t.me/username
+  link TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL, kind TEXT NOT NULL, project_id INTEGER,
