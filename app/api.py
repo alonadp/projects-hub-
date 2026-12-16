@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -8,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import config, db, risk, services, siteinfo, social, webintel
+from . import config, db, match, risk, services, siteinfo, social, webintel
 from .auth import current_user
 from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
                   notify_admins_proof, notify_users)
@@ -80,12 +81,43 @@ async def _approved_project(pid: int) -> dict:
 # ───────────── общее ─────────────
 @router.get("/me")
 async def me(user=Depends(current_user)):
-    row = await db.q1("SELECT xp, pro_until FROM users WHERE id=?", (user["id"],))
+    row = await db.q1("SELECT xp, pro_until, quiz FROM users WHERE id=?", (user["id"],))
+    quiz = json.loads(row["quiz"]) if row["quiz"] else None
     return {
         "user": {**user, "pro": row["pro_until"] > time.time(), **social.level_info(row["xp"])},
+        "quiz": quiz,  # None — ещё не проходил: приложение покажет вопросы
         "bot": config.BOT_USERNAME,
         "categories": [{"key": k, "name": n, "emoji": em} for k, n, em in config.CATEGORIES],
     }
+
+
+class QuizIn(BaseModel):
+    goal: str = ""
+    invest: str = ""
+    time: str = ""
+    skip: bool = False
+
+
+@router.get("/match")
+async def my_match(user=Depends(current_user)):
+    row = await db.q1("SELECT quiz FROM users WHERE id=?", (user["id"],))
+    a = match.clean_answers(json.loads(row["quiz"])) if row and row["quiz"] else None
+    if not a:
+        return {"answers": None, "items": []}
+    return {"answers": a, "items": match.rank(await services.list_projects(user["id"]), a)}
+
+
+@router.post("/quiz")
+async def save_quiz(body: QuizIn, user=Depends(current_user)):
+    """Сохранить ответы и сразу вернуть подборку. skip — пользователь пропустил вопросы, больше не спрашиваем."""
+    if body.skip:
+        await db.run("UPDATE users SET quiz=? WHERE id=?", ('{"skipped":1}', user["id"]))
+        return {"answers": None, "items": []}
+    a = match.clean_answers(body.model_dump())
+    if not a:
+        raise HTTPException(400, "Ответь на все три вопроса")
+    await db.run("UPDATE users SET quiz=? WHERE id=?", (match.dumps(a), user["id"]))
+    return {"answers": a, "items": match.rank(await services.list_projects(user["id"]), a)}
 
 
 @router.get("/projects")

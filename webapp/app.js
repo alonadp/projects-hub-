@@ -127,6 +127,32 @@ function card(p) {
   </article>`;
 }
 
+/* ───────── подбор по вопросам ───────── */
+const QUIZ = [
+  { k: 'goal', q: 'Чего хочется?', o: [['play', 'Поиграть', 'игры и Mini Apps'], ['idle', 'Ничего не делать', 'майнинг, пассивный доход'], ['tasks', 'Выполнять задания', 'опросы, действия за деньги'],
+      ['crypto', 'Крипта и дропы', 'эйрдропы, токены'], ['tg', 'Боты и Mini Apps', 'всё внутри Telegram'], ['any', 'Всё равно, лишь бы платили', '']] },
+  { k: 'invest', q: 'Готов вкладывать деньги?', o: [['none', 'Нет, только без вложений', ''], ['small', 'Могу вложить немного', 'покажу и такие']] },
+  { k: 'time', q: 'Сколько времени в день есть?', o: [['5', 'Пара минут', ''], ['30', 'Около получаса', ''], ['60', 'Час и больше', '']] },
+];
+function quizView() {
+  const i = S.quiz.step, d = QUIZ[i];
+  return `<header class="top"><h1>Подбор заработка</h1><button class="add" data-act="qskip">Пропустить</button></header>
+    <div class="qdots">${QUIZ.map((_, n) => `<i class="${n <= i ? 'on' : ''}"></i>`).join('')}</div>
+    <h2 class="qq">${esc(d.q)}</h2>
+    ${d.o.map(([v, n, sub]) => `<button class="qopt ${S.quiz.a[d.k] === v ? 'on' : ''}" data-act="qa" data-k="${d.k}" data-v="${v}"><b>${esc(n)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</button>`).join('')}
+    ${i ? `<button class="btn block" style="margin-top:12px" data-act="qback">Назад</button>` : ''}`;
+}
+function matchHtml() {
+  if (S.matchOn === false || !S.match || !S.match.length) return '';
+  return `<div class="fhead"><b>Подобрано для тебя</b><button class="btn sm" data-act="qagain">Изменить</button></div>
+    ${S.match.slice(0, 5).map(p => `<article class="pcard" data-act="open" data-id="${p.id}">
+      <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
+      <div class="pmain"><div class="ptitle"><b>${esc(p.name)}</b>${vbadge(p)}</div>
+        <div class="pdesc">${esc(p.why && p.why.length ? p.why.join(' · ') : p.short_desc)}</div></div>
+      <div class="score ${p.match >= 70 ? "good" : "mid"}">${p.match}%</div></article>`).join('')}
+    <div class="hint" style="margin:6px 0 14px">Процент — насколько подходит тебе с учётом доверия к проекту. Скам и проекты с высоким риском не показываю.</div>`;
+}
+
 /* ───────── рендер вкладок ───────── */
 const SORTS = [['trust', 'По доверию'], ['new', 'Новые'], ['popular', 'Популярные'], ['discussed', 'Обсуждаемые']];
 const sorters = {
@@ -154,6 +180,7 @@ function catalogView() {
   <div class="sorts">
     ${SORTS.map(([k, n]) => `<button class="${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
   </div>
+  <div id="match">${matchHtml()}</div>
   <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>`;
 }
@@ -582,6 +609,7 @@ function profileView() {
 function syncBack() { if (tg) { (S.pid != null || !$('#sheet').hidden) ? tg.BackButton.show() : tg.BackButton.hide(); } }
 function render() {
   const inProject = S.pid != null;
+  if (S.quiz && !inProject) { $('#tabs').hidden = true; $('#composer').hidden = true; $('#view').innerHTML = quizView(); return; }
   $('#tabs').hidden = inProject;
   $('#composer').hidden = !inProject;
   const view = $('#view');
@@ -614,6 +642,16 @@ const actions = {
   sort(el) { S.sort = el.dataset.key; hap(); render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },
   addproject: () => openSheet(),
+  async qa(el) {
+    hap(); S.quiz.a[el.dataset.k] = el.dataset.v;
+    if (S.quiz.step < QUIZ.length - 1) { S.quiz.step++; render(); window.scrollTo(0, 0); return; }
+    const r = await api('/quiz', { method: 'POST', body: S.quiz.a });
+    S.match = r.items; S.matchOn = true; S.quiz = null; S.tab = 'catalog'; render(); window.scrollTo(0, 0);
+    if (!r.items.length) toast('Под такие ответы пока ничего нет, загляни в каталог');
+  },
+  qback() { S.quiz.step = Math.max(0, S.quiz.step - 1); render(); },
+  async qskip() { await api('/quiz', { method: 'POST', body: { skip: true } }).catch(() => {}); S.quiz = null; render(); },
+  qagain() { S.quiz = { step: 0, a: {} }; render(); window.scrollTo(0, 0); },
   closesheet: () => closeSheet(),
   submit: () => submitProject(),
   link(el) {
@@ -719,10 +757,12 @@ document.addEventListener('keydown', ev => {
 if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); });
 
 /* ───────── старт ───────── */
+const me0Quiz = () => !S.quiz;
 (async function boot() {
   try {
     const me = await api('/me');
     S.me = me.user; S.cats = me.categories; S.me_bot = me.bot;
+    if (!me.quiz) S.quiz = { step: 0, a: {} };  // первый вход: сначала вопросы
   } catch (e) {
     $('#tabs').hidden = true;
     $('#view').innerHTML = `<div class="empty" style="padding-top:30vh">${esc(e.message)}</div>`;
@@ -730,7 +770,8 @@ if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); els
   }
   render();
   try { const r = await api('/projects'); S.items = r.items; S.featured = r.featured || []; } catch (e) { toast(e.message); }
-  if (S.pid == null) render();
+  if (me0Quiz()) { try { S.match = (await api('/match')).items; } catch (e) {} }
+  if (S.pid == null && !S.quiz) render();
   const sp0 = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || params.get('ref') || '';
   if (/^r_\d+$/.test(sp0)) api('/ref', { method: 'POST', body: { code: sp0 } }).catch(() => {});
   const sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
