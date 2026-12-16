@@ -1,6 +1,7 @@
 """Индекс риска скама 0..100 (чем выше, тем опаснее) и ежедневная проверка домена/SSL.
 Это эвристика по открытым признакам, а не вердикт: она показывает причины, а не ставит «точный» диагноз."""
 import asyncio
+import json
 import logging
 import re
 import ssl
@@ -50,7 +51,7 @@ def domain_info(url: str, created: int, now: int | None = None) -> dict | None:
     return {"host": host, "created": created, "age_days": days, "age": age_text(days)}
 
 
-def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, url, domain_created, ssl_state, ext=None, now=None, open_data=False):
+def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, url, domain_created, ssl_state, ext=None, now=None, open_data=False, page=None, bl=None):
     """→ {"score": 0..100, "level": low|mid|high|unknown, "reasons": [{"t": текст, "bad": bool}]}"""
     now = now or int(time.time())
     pts, why = 0, []
@@ -75,6 +76,10 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     if verified:
         pts -= 15
         why.append(("проверено командой каталога", False))
+    # чёрные списки фишинга и вредоносных сайтов: самый сильный сигнал
+    if bl and bl.get("hit"):
+        pts += 60
+        why.append(("сайт найден в списках фишинга или вредоносных сайтов: " + ", ".join(bl.get("sources") or []), True))
     # что пишут в сети и как выглядит канал проекта
     web, tg = (ext or {}).get("web"), (ext or {}).get("tg")
     if web and web["verdict"] == "negative":
@@ -117,6 +122,10 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
         elif url.startswith("http://"):
             pts += 10
             why.append(("сайт без HTTPS", True))
+        from . import pageintel
+        for t, bad_, p_ in pageintel.page_signals(page):
+            pts += p_
+            why.append((t, bad_))
     if online == 0:
         pts += 10
         why.append(("сайт сейчас не отвечает", True))
@@ -130,12 +139,12 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     data_points = total + up + down
     level = "high" if score >= 55 else "mid" if score >= 25 else "low"
     if data_points < 3 and level == "low":
-        if open_data and (domain_created or ext):  # ссылка не из каталога: отзывов людей нет, оцениваем по открытым данным
+        if open_data and (domain_created or ext or page):  # ссылка не из каталога: отзывов людей нет, оцениваем по открытым данным
             why.insert(0, ("отзывов людей в каталоге нет, оценка только по открытым данным", False))
         else:
             level = "unknown"
             why.insert(0, ("пока мало отзывов, оценка предварительная", False))
-    return {"score": score, "level": level, "reasons": [{"t": t, "bad": b} for t, b in why][:6]}
+    return {"score": score, "level": level, "reasons": [{"t": t, "bad": b} for t, b in sorted(why, key=lambda x: not x[1])][:7]}
 
 
 # ───────────── сбор данных о домене ─────────────
@@ -231,6 +240,7 @@ async def ssl_check(host: str) -> int:
 async def intel_project(pid: int, client: httpx.AsyncClient | None = None) -> None:
     """Обновить возраст домена и SSL одного проекта."""
     p = await db.q1("SELECT id, url, domain_created FROM projects WHERE id=?", (pid,))
+    from . import blocklist
     if not p:
         return
     now = int(time.time())
@@ -246,7 +256,9 @@ async def intel_project(pid: int, client: httpx.AsyncClient | None = None) -> No
         if own:
             await client.aclose()
     st = await ssl_check(host) if p["url"].startswith("https") else 0
-    await db.run("UPDATE projects SET domain_created=?, ssl_state=?, intel_ts=? WHERE id=?", (created, st, now, pid))
+    bl = await blocklist.check(p["url"])
+    await db.run("UPDATE projects SET domain_created=?, ssl_state=?, intel_ts=?, bl_info=? WHERE id=?",
+                 (created, st, now, json.dumps(bl, ensure_ascii=False), pid))
 
 
 async def refresh_intel(limit: int = 60) -> int:

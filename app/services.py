@@ -57,11 +57,19 @@ def enrich(r: dict, uid: int) -> dict:
         webintel.ext_score(ext)
     )
     now = int(time.time())
+    site = _site(r.get("site_info"))
+    try:
+        bl = json.loads(r["bl_info"]) if r.get("bl_info") else None
+    except ValueError:
+        bl = None
     rk = risk.compute(up=r["up"], down=r["down"], paid=r["paid"], unpaid=r["unpaid"], scam=r["scam"], proofs=r["proofs"],
                       uptime=smooth, online=r["online"], verified=bool(r["verified"]), url=r["url"],
-                      domain_created=r["domain_created"], ssl_state=r["ssl_state"], ext=ext, now=now)
+                      domain_created=r["domain_created"], ssl_state=r["ssl_state"], ext=ext, now=now,
+                      page=(site or {}).get("page"), bl=bl)
+    if bl and bl.get("hit"):  # в чёрном списке фишинга: доверие не выше 20
+        score, level, flag = min(score, 20), "bad", True
     return {
-        "site": _site(r.get("site_info")), "ext": ext,
+        "site": site, "ext": ext, "blocklist": bl if bl and bl.get("hit") else None,
         "risk": rk, "domain_created": r["domain_created"],
         "domain": risk.domain_info(r["url"], r["domain_created"], now), "ssl_state": r["ssl_state"],
         "id": r["id"], "name": r["name"], "category": r["category"],
@@ -95,7 +103,7 @@ def _site(raw) -> dict | None:
         d = json.loads(raw) if raw else None
     except ValueError:
         return None
-    return d if d and (d.get("min_withdrawal") or d.get("withdraw_methods") or d.get("how") or d.get("claimed_income")
+    return d if d and (d.get("page") or d.get("min_withdrawal") or d.get("withdraw_methods") or d.get("how") or d.get("claimed_income")
                        or d.get("fee_percent") is not None or d.get("needs_investment") is not None) else None
 
 

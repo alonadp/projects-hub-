@@ -56,3 +56,8 @@ CATEGORIES = [
     ("other", "Другое", "✨"),
 ]
 CATEGORY_KEYS = {c[0] for c in CATEGORIES}
+
+# чёрные списки фишинга (список доменов с GitHub бесплатный; ключи Google Safe Browsing и abuse.ch необязательны)
+BLOCKLIST_URL = os.getenv("BLOCKLIST_URL", "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt")
+GSB_KEY = os.getenv("GSB_KEY", "")
+URLHAUS_KEY = os.getenv("URLHAUS_KEY", "")

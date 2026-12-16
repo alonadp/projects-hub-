@@ -9,7 +9,7 @@ import os
 import shutil
 import time
 
-from . import config, db, risk, services, siteinfo, webintel
+from . import blocklist, config, db, risk, services, siteinfo, webintel
 
 log = logging.getLogger("jobs")
 BACKUP_DIR = os.path.join(os.path.dirname(config.DB_PATH) or ".", "backups")
@@ -182,6 +182,9 @@ async def run_scheduler(bot) -> None:
         await asyncio.sleep(120)
         while True:
             try:
+                n = await blocklist.refresh()
+                if n > 0:
+                    log.info("blocklist updated: %d domains", n)
                 log.info("intel refreshed for %d projects", await risk.refresh_intel())
                 log.info("site analysis done for %d projects", await siteinfo.refresh())
                 log.info("web intel done for %d projects", await webintel.refresh())

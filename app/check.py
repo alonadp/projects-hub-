@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config, db, risk, services, siteinfo, webintel
+from . import blocklist, config, db, risk, services, siteinfo, webintel
 
 log = logging.getLogger("check")
 CACHE_H = 12
@@ -44,9 +44,9 @@ def parse_target(raw: str) -> tuple[str, str, str]:
     return f"{p.scheme}://{p.netloc}{p.path or ''}".rstrip("/"), key, key.split(".")[0]
 
 
-def status_of(level: str, web: dict | None, score: int) -> str:
+def status_of(level: str, web: dict | None, score: int, bl: dict | None = None) -> str:
     v = (web or {}).get("verdict")
-    if level == "high" or v == "negative":
+    if level == "high" or v == "negative" or (bl and bl.get("hit")):
         return "serious"
     if level == "mid":
         return "warning"
@@ -71,6 +71,8 @@ async def _collect(url: str, key: str, name: str) -> dict:
     created = 0
     ssl_state = 0
     text = ""
+    page = None
+    bl = None
     if not is_tg:
         import socket
         try:
@@ -83,18 +85,19 @@ async def _collect(url: str, key: str, name: str) -> dict:
         async def dom():
             async with httpx.AsyncClient() as c:
                 return await risk.whois_created(c, risk.registrable(host))
-        created, ssl_state, text = await asyncio.gather(
-            dom(), risk.ssl_check(host) if url.startswith("https") else asyncio.sleep(0, 0), siteinfo.fetch_text(url, 7000),
-            return_exceptions=True)
+        created, ssl_state, pg, bl = await asyncio.gather(
+            dom(), risk.ssl_check(host) if url.startswith("https") else asyncio.sleep(0, 0), siteinfo.fetch_page(url, 7000),
+            blocklist.check(url), return_exceptions=True)
         created = created if isinstance(created, int) else 0
         ssl_state = ssl_state if isinstance(ssl_state, int) else 0
-        text = text if isinstance(text, str) else ""
+        text, page = pg if isinstance(pg, tuple) else ("", None)
+        bl = bl if isinstance(bl, dict) else None
     use_ai = bool(config.ANTHROPIC_API_KEY) and not config.WEB_FREE
     site = None
     if text:
         try:
             raw = (await siteinfo.ai_extract(text) if use_ai else None) or siteinfo.heuristic_extract(text)
-            site = siteinfo.clean(raw)
+            site = siteinfo.clean({**raw, "page": page} if page else raw)
         except Exception:
             log.exception("site extract")
     web_fn = webintel.web_report if use_ai else webintel.free_web_report
@@ -106,10 +109,12 @@ async def _collect(url: str, key: str, name: str) -> dict:
     web = webintel.merge_tg(web, tgp if isinstance(tgp, dict) else None)
     ext = {"web": web, "tg": tg, "ts": now} if (web or tg) else None
     rk = risk.compute(up=0, down=0, paid=0, unpaid=0, scam=0, proofs=0, uptime=None, online=(1 if text else None), verified=False,
-                      url=url, domain_created=created, ssl_state=ssl_state, ext=ext, now=now, open_data=True)
+                      url=url, domain_created=created, ssl_state=ssl_state, ext=ext, now=now, open_data=True,
+                      page=(site or {}).get("page"), bl=bl)
     return {
         "url": url, "key": key, "name": name, "risk": rk, "domain": risk.domain_info(url, created, now), "ssl_state": ssl_state,
-        "ext": ext, "site": site, "status": status_of(rk["level"], web, rk["score"]), "ts": now,
+        "ext": ext, "site": site, "blocklist": bl if bl and bl.get("hit") else None,
+        "status": status_of(rk["level"], web, rk["score"], bl), "ts": now,
         "reachable": bool(text) if not is_tg else None,
     }
 

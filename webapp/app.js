@@ -406,6 +406,15 @@ function siteHtml(p) {
   if (s.fee_percent != null) rows.push(['Комиссия вывода', s.fee_percent + '%']);
   if (s.needs_investment != null) rows.push(['Вложение', s.needs_investment ? 'нужно' : 'не нужно']);
   if (s.claimed_income) rows.push(['Обещает по доходу', esc(s.claimed_income)]);
+  const pg = s.page;
+  if (pg && !pg.js_empty) {
+    const c = pg.contacts, l = pg.legal;
+    const cs = [c.email && 'почта', c.telegram && 'Telegram', c.phone && 'телефон', c.company && 'реквизиты'].filter(Boolean);
+    rows.push(['Контакты на сайте', cs.length ? cs.join(', ') : '<span style="color:var(--bad)">не найдены</span>']);
+    const ls = [l.terms && 'правила', l.privacy && 'политика'].filter(Boolean);
+    rows.push(['Правила и политика', ls.length ? ls.join(', ') : '<span style="color:var(--bad)">не найдены</span>']);
+    if (pg.claims && pg.claims.length) rows.push(['Громкие обещания', `<span style="color:var(--bad)">${pg.claims.map(esc).join(', ')}</span>`]);
+  } else if (pg && pg.js_empty) rows.push(['Страница', 'без скриптов пустая, разобрать не вышло']);
   const how = s.how ? `<p class="desc" style="margin:8px 0 0">${esc(s.how)}</p>` : '';
   return `<div class="box"><div class="rrow"><span><b>Что заявляет проект</b></span></div>
     ${rows.map(([a, b]) => `<div class="crow2"><span>${a}</span><b class="sm">${b}</b></div>`).join('')}${how}

@@ -25,6 +25,13 @@ python3 -m venv .venv
 .venv/bin/pip install -q -r requirements.txt
 mkdir -p data
 
+# Необязательно: браузер для сайтов, которые без скриптов пустые. В .env добавь WITH_BROWSER=1 и запусти установку снова (нужно около 300 МБ).
+if [ "${WITH_BROWSER:-0}" = "1" ]; then
+  echo "▶ Браузер для отрисовки сайтов (Playwright + Chromium)"
+  .venv/bin/pip install -q playwright
+  $SUDO .venv/bin/playwright install --with-deps chromium
+fi
+
 echo "▶ Импорт проектов (seed/projects.json)"
 .venv/bin/python -m scripts.import_projects
 

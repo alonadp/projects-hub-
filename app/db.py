@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS scans(                 -- проверки «на с�
   project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_scans_user ON scans(user_id, ts);
+CREATE TABLE IF NOT EXISTS blocklist(host TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS blocklist_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS link_checks(key TEXT PRIMARY KEY, url TEXT NOT NULL, data TEXT NOT NULL, ts INTEGER NOT NULL);   -- кэш проверок любых ссылок
 CREATE TABLE IF NOT EXISTS check_log(user_id INTEGER NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_checklog_user ON check_log(user_id, ts);
@@ -125,7 +127,8 @@ MIGRATIONS = {
                  ("domain_created", "INTEGER NOT NULL DEFAULT 0"), ("ssl_state", "INTEGER NOT NULL DEFAULT 0"),
                  ("intel_ts", "INTEGER NOT NULL DEFAULT 0"), ("site_info", "TEXT NOT NULL DEFAULT ''"),
                  ("site_ts", "INTEGER NOT NULL DEFAULT 0"), ("ext_info", "TEXT NOT NULL DEFAULT ''"),
-                 ("ext_ts", "INTEGER NOT NULL DEFAULT 0"), ("scan_ts", "INTEGER NOT NULL DEFAULT 0")],
+                 ("ext_ts", "INTEGER NOT NULL DEFAULT 0"), ("scan_ts", "INTEGER NOT NULL DEFAULT 0"),
+                 ("bl_info", "TEXT NOT NULL DEFAULT ''")],
 }
 
 _db: aiosqlite.Connection | None = None

@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import os
 import re
 import socket
 import time
@@ -40,7 +41,8 @@ def _public_ip(host: str) -> bool:
     return bool(infos)
 
 
-async def fetch_text(url: str, limit: int = 7000) -> str:
+async def fetch_html(url: str) -> str:
+    """Сырой HTML страницы (до 400 КБ). Только публичные адреса, редиректы проверяются заново. Пусто при ошибке."""
     async with httpx.AsyncClient(timeout=20, follow_redirects=False, headers={"User-Agent": "RadarappsBot/1.0"}) as c:
         for _ in range(4):
             p = urlsplit(url)
@@ -59,15 +61,39 @@ async def fetch_text(url: str, limit: int = 7000) -> str:
                     buf += chunk
                     if len(buf) > MAX_BYTES:
                         break
-                html = buf.decode(r.encoding or "utf-8", errors="ignore")
-                break
-        else:
-            return ""
+                return buf.decode(r.encoding or "utf-8", errors="ignore")
+    return ""
+
+
+def html_to_text(html: str, limit: int = 7000) -> str:
+    """Видимый текст: через BeautifulSoup, а если его нет, запасной вариант на регулярных выражениях."""
+    from . import pageintel
+    t = pageintel.visible_text(html)
+    if t:
+        return t[:limit]
     html = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", html)
     meta = " ".join(re.findall(r'(?is)<meta[^>]+(?:name|property)=["\'](?:description|og:description|og:title)["\'][^>]*content=["\']([^"\']+)', html))
     text = re.sub(r"(?s)<[^>]+>", " ", html)
     text = re.sub(r"&nbsp;|&amp;|&#\d+;", " ", text)
     return re.sub(r"\s+", " ", meta + " " + text).strip()[:limit]
+
+
+async def fetch_text(url: str, limit: int = 7000) -> str:
+    return html_to_text(await fetch_html(url), limit)
+
+
+async def fetch_page(url: str, limit: int = 7000) -> tuple[str, dict | None]:
+    """→ (видимый текст, разбор страницы). Если без скриптов страница пустая, пробуем отрисовать её в браузере (если он установлен)."""
+    from . import pageintel
+    html = await fetch_html(url)
+    page = pageintel.analyze_html(html, url)
+    if (not html or (page and page["js_empty"])) and os.getenv("RENDER_JS", "1") == "1":
+        rendered = await pageintel.render_html(url)
+        if rendered:
+            html, page = rendered, pageintel.analyze_html(rendered, url)
+            if page:
+                page["rendered"] = True
+    return html_to_text(html, limit), page
 
 
 def _num(v, lo=0, hi=1e9):
@@ -95,6 +121,13 @@ def clean(d: dict) -> dict:
         "how": str(d.get("how") or "").strip()[:220],
         "claimed_income": (str(d.get("claimed_income") or "").strip()[:160] or None),
     }
+    pg = d.get("page")
+    if isinstance(pg, dict):  # разбор страницы мы строим сами, но при чтении из базы всё равно проверяем форму
+        out["page"] = {"title": str(pg.get("title") or "")[:90],
+                       "contacts": {k: bool((pg.get("contacts") or {}).get(k)) for k in ("email", "telegram", "phone", "company")},
+                       "legal": {k: bool((pg.get("legal") or {}).get(k)) for k in ("terms", "privacy", "about", "contacts_page")},
+                       "claims": [str(x)[:60] for x in (pg.get("claims") or [])][:4], "js_empty": bool(pg.get("js_empty")),
+                       "rendered": bool(pg.get("rendered"))}
     return out
 
 
@@ -146,7 +179,7 @@ async def analyze(pid: int, force: bool = False) -> str:
     p = await db.q1("SELECT id, url, site_ts FROM projects WHERE id=?", (pid,))
     if not p or (not force and p["site_ts"] > time.time() - TTL):
         return "skip"
-    text = await fetch_text(p["url"])
+    text, page = await fetch_page(p["url"])
     now = int(time.time())
     if len(text) < 80:
         await db.run("UPDATE projects SET site_ts=? WHERE id=?", (now, pid))
@@ -154,6 +187,8 @@ async def analyze(pid: int, force: bool = False) -> str:
     raw = await ai_extract(text) if config.ANTHROPIC_API_KEY else heuristic_extract(text)
     if raw is None:
         return "no_data"
+    if page:
+        raw = {**raw, "page": page}
     info = clean(raw)
     await db.run("UPDATE projects SET site_info=?, site_ts=? WHERE id=?", (json.dumps(info, ensure_ascii=False), now, pid))
     return "ok"
