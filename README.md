@@ -32,6 +32,9 @@ bash deploy/install.sh
 ```
 Скрипт ставит Python-окружение, сервис `projects-hub` и HTTPS через Caddy (если 80/443 заняты другим веб-сервером — подскажет, что настроить). Обновление: `git pull && bash deploy/install.sh`. Логи: `journalctl -u projects-hub -f`.
 
+## Добавление проектов пачкой
+Проекты лежат в `seed/projects.json` (поля: `name`, `category`, `url`, `tg_url`, `short_desc`, `description`). При каждом `bash deploy/install.sh` они импортируются в каталог; повторный импорт ничего не дублирует (совпадение по `url`).
+
 ## Локальная проверка без Telegram
 ```bash
 pip install -r requirements.txt

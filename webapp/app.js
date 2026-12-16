@@ -3,7 +3,7 @@ const tg = window.Telegram && window.Telegram.WebApp;
 const IN_TG = !!(tg && tg.initData);
 if (tg) {
   tg.ready(); tg.expand();
-  try { tg.setHeaderColor('#060c16'); tg.setBackgroundColor('#060c16'); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
+  try { tg.setHeaderColor('#050505'); tg.setBackgroundColor('#050505'); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
 }
 const params = new URLSearchParams(location.search);
 const DEV = params.get('dev');

@@ -25,6 +25,9 @@ python3 -m venv .venv
 .venv/bin/pip install -q -r requirements.txt
 mkdir -p data
 
+echo "▶ Импорт проектов (seed/projects.json)"
+.venv/bin/python -m scripts.import_projects
+
 echo "▶ Сервис systemd (projects-hub)"
 $SUDO tee /etc/systemd/system/projects-hub.service >/dev/null <<EOF
 [Unit]
