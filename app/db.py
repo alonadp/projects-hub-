@@ -106,6 +106,9 @@ CREATE INDEX IF NOT EXISTS idx_scans_user ON scans(user_id, ts);
 CREATE TABLE IF NOT EXISTS blocklist(host TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS blocklist_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS link_checks(key TEXT PRIMARY KEY, url TEXT NOT NULL, data TEXT NOT NULL, ts INTEGER NOT NULL);   -- кэш проверок любых ссылок
+CREATE TABLE IF NOT EXISTS tg_watch(username TEXT PRIMARY KEY, title TEXT, subs INTEGER, status TEXT NOT NULL, added_ts INTEGER NOT NULL, err TEXT);   -- каналы, чьи посты копим для поиска
+CREATE TABLE IF NOT EXISTS tg_index(username TEXT NOT NULL, mid INTEGER NOT NULL, ts INTEGER NOT NULL, text TEXT, links TEXT, blob TEXT NOT NULL, PRIMARY KEY(username, mid));
+CREATE INDEX IF NOT EXISTS idx_tgindex_ts ON tg_index(ts);
 CREATE TABLE IF NOT EXISTS check_log(user_id INTEGER NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_checklog_user ON check_log(user_id, ts);
 CREATE TABLE IF NOT EXISTS payments(

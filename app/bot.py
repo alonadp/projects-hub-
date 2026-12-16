@@ -524,8 +524,74 @@ async def cmd_web(m: Message, command: CommandObject):
     if w:
         lines.append(f"В сети: {w['verdict']}. {e(w['summary'])}")
     if t:
-        lines.append(f"Канал @{e(t['username'])}: {t['subs']} подписчиков, {t['age_days']} дн., постов за 30 дней: {t['posts_30d']}")
+        lines.append(f"@{e(t['username'])} ({t.get('kind', '')}): подписчиков {t.get('subs', '—')}, возраст {t.get('age_days', '—')} дн., постов за 30 дней: {t.get('posts_30d', '—')}")
     await m.answer("\n".join(lines), disable_web_page_preview=True)
+
+
+@router.message(Command("watch"))
+async def cmd_watch(m: Message, command: CommandObject):
+    """/watch @канал1 @канал2 … — вступить в каналы и копить их посты для SCAM CHECK"""
+    if not is_admin(m.from_user.id):
+        return
+    from . import tgindex, userbot
+    raws = [x for x in (command.args or "").replace(",", " ").split() if x]
+    if not userbot.CLIENT:
+        return await m.answer("Нет входа Telethon. Нужны TG_API_ID, TG_API_HASH и вход через tg_login.")
+    if not raws:
+        return await m.answer("Формат: <code>/watch @канал1 @канал2</code>. Можно сразу много, через пробел. Список: /watchlist")
+    raws = raws[:40]
+    await m.answer(f"Добавляю {len(raws)} каналов, по одному с паузами (около {len(raws) * 8} с). Напишу, когда закончу.")
+
+    async def job():
+        res = await tgindex.add_many(userbot.CLIENT, raws)
+        ok = [f"✅ {e(r)}: {msg}" for r, good, msg in res if good]
+        bad = [f"❌ {e(r)}: {e(msg)}" for r, good, msg in res if not good]
+        await m.answer("\n".join(ok + bad) + f"\n\nКаналов в базе: {await tgindex.count()}")
+
+    asyncio.create_task(job())
+
+
+@router.message(Command("watchlist"))
+async def cmd_watchlist(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    rows = await db.q("SELECT w.username, w.title, w.status, (SELECT COUNT(*) FROM tg_index i WHERE i.username=w.username) n FROM tg_watch w ORDER BY w.added_ts DESC LIMIT 40")
+    total = await db.q1("SELECT COUNT(*) c FROM tg_index")
+    if not rows:
+        return await m.answer("База каналов пустая. Добавь каналы: <code>/watch @канал1 @канал2</code> или жди автопоиска (раз в 12 часов).")
+    ico = {"ok": "✅", "error": "❌", "skip": "➖"}
+    await m.answer(f"Постов в базе: {total['c']}\n" + "\n".join(f"{ico.get(r['status'], '•')} @{r['username']} · {r['n']} постов" for r in rows))
+
+
+@router.message(Command("unwatch"))
+async def cmd_unwatch(m: Message, command: CommandObject):
+    if not is_admin(m.from_user.id):
+        return
+    from . import tgindex
+    u = tgindex.norm(command.args or "")
+    if not u:
+        return await m.answer("Формат: <code>/unwatch @канал</code>")
+    await db.run("DELETE FROM tg_watch WHERE username=?", (u,))
+    await db.run("DELETE FROM tg_index WHERE username=?", (u,))
+    await tgindex.load_watched()
+    await m.answer(f"Убрала @{e(u)} из базы.")
+
+
+@router.message(Command("discover"))
+async def cmd_discover(m: Message):
+    """/discover — найти и добавить новые каналы про заработок прямо сейчас"""
+    if not is_admin(m.from_user.id):
+        return
+    from . import tgindex, userbot
+    if not userbot.CLIENT:
+        return await m.answer("Нет входа Telethon.")
+    await m.answer("Ищу каналы про заработок и вступаю, это займёт около минуты.")
+
+    async def job():
+        added = await tgindex.discover(userbot.CLIENT, max_new=5)
+        await m.answer(("Добавила: " + ", ".join("@" + e(a) for a in added)) if added else "Новых подходящих каналов не нашла.")
+        
+    asyncio.create_task(job())
 
 
 @router.message(Command("digest"))

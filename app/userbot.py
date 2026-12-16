@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 
-from . import config, ingest
+from . import config, ingest, tgindex
 from .bot import notify_admins_ingested
 
 log = logging.getLogger("userbot")
@@ -48,6 +48,8 @@ async def run_userbot() -> None:
                 except Exception:
                     log.exception("userbot handler")
 
+            await tgindex.load_watched()
+            client.add_event_handler(tgindex.on_new_message, events.NewMessage(incoming=True))
             if config.SOURCE_CHANNELS:
                 client.add_event_handler(handler, events.NewMessage(chats=config.SOURCE_CHANNELS))
                 log.info("Telethon: слушаю каналы %s", ", ".join(config.SOURCE_CHANNELS))

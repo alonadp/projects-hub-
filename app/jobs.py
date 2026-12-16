@@ -192,7 +192,20 @@ async def run_scheduler(bot) -> None:
                 log.exception("intel failed")
             await asyncio.sleep(6 * 3600)
 
-    await asyncio.gather(backup_job(), report_job(), digest_job(), intel_job())
+    async def watch_job():
+        """Раз в 12 часов: ищем новые каналы про заработок, вступаем и копим посты; чистим старое."""
+        from . import tgindex, userbot
+        await asyncio.sleep(300)
+        while True:
+            try:
+                if userbot.CLIENT and config.WATCH_AUTO:
+                    added = await tgindex.discover(userbot.CLIENT)
+                    log.info("watch: added %d channels, posts in index: %d", len(added), await tgindex.cleanup())
+            except Exception:
+                log.exception("watch job failed")
+            await asyncio.sleep(12 * 3600)
+
+    await asyncio.gather(backup_job(), report_job(), digest_job(), intel_job(), watch_job())
 
 
 async def send_digest(bot, to_admin_only: bool = False) -> str:

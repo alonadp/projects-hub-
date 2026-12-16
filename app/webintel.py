@@ -331,17 +331,20 @@ async def _public_posts(client, q: str) -> list[tuple]:
 
 
 async def tg_posts(name: str, host: str) -> dict | None:
-    """Ищет упоминания в публичных Telegram-каналах. Учитываются и ссылки, спрятанные под слова или кнопки.
-    None, если вход Telethon не настроен или поиск не удался."""
-    from . import userbot
+    """Ищет упоминания в Telegram: сначала в своей базе постов из каналов (tgindex), потом поиском Telegram.
+    Учитываются и ссылки, спрятанные под слова и в кнопки. None, если нет ни базы, ни входа Telethon."""
+    from . import tgindex, userbot
     client = userbot.CLIENT
     needles, words = _aliases(name, host)
-    if not client or not needles:
+    chans = await tgindex.count()
+    if (not client and not chans) or not needles:
         return None
-    mention_q = [q for q in needles if re.search(r"[./@]", q)][:2] or needles[:1]
-    topic_q = [f"{w} {tp}" for w in words[:1] for tp in TOPICS]
-    queries_ = mention_q + topic_q
     msgs, seen = [], set()
+    try:
+        msgs.extend(await tgindex.search(needles))
+    except Exception:
+        log.exception("tgindex search")
+    seen.update((m["chan"], m["url"]) for m in msgs)
 
     def add(text, links, user, mid, cid):
         key = (cid, mid)
@@ -350,30 +353,37 @@ async def tg_posts(name: str, host: str) -> dict | None:
         seen.add(key)
         if not text and not links:
             return
-        msgs.append({"text": text, "links": links, "url": f"https://t.me/{user}/{mid}" if user else "", "chan": f"@{user}" if user else ""})
+        u = f"https://t.me/{user}/{mid}" if user else ""
+        msgs.append({"text": text, "links": links, "url": u, "chan": f"@{user}" if user else ""})
 
-    try:
-        for qi, q in enumerate(queries_[:9]):
-            # 1) поиск по всем публичным постам Telegram (даёт несколько бесплатных запросов в день)
-            try:
-                for t_, l_, u_, i_, c_ in (await _public_posts(client, q) if qi < 2 else []):
-                    add(t_, l_, u_, i_, c_)
-            except Exception:
-                log.info("public posts search unavailable", exc_info=True)
-            # 2) глобальный поиск по чатам и каналам, где состоит вход, плюс найденным публичным
-            async for m in client.iter_messages(None, search=q, limit=60):
-                links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
-                links += [getattr(b, "url", "") or "" for b in (getattr(m, "buttons", None) or [])] if getattr(m, "buttons", None) else []
-                chat = getattr(m, "chat", None)
-                add(getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chat, "username", None), m.id, getattr(chat, "id", 0))
-            await asyncio.sleep(0.7)
-    except Exception:
-        log.warning("telegram search failed", exc_info=True)
-        return None
+    if client:
+        mention_q = [q for q in needles if re.search(r"[./@]", q)][:2] or needles[:1]
+        topic_q = [f"{w} {tp}" for w in words[:1] for tp in TOPICS]
+        try:
+            for qi, q in enumerate((mention_q + topic_q)[:9]):
+                # 1) поиск по публичным постам всего Telegram (бесплатных запросов в день мало)
+                try:
+                    for t_, l_, u_, i_, c_ in (await _public_posts(client, q) if qi < 2 else []):
+                        add(t_, l_, u_, i_, c_)
+                except Exception:
+                    log.info("public posts search unavailable", exc_info=True)
+                # 2) глобальный поиск по чатам и каналам, где состоит вход
+                async for m in client.iter_messages(None, search=q, limit=60):
+                    links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
+                    links += [getattr(b, "url", "") or "" for b in (getattr(m, "buttons", None) or [])] if getattr(m, "buttons", None) else []
+                    chat = getattr(m, "chat", None)
+                    add(getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chat, "username", None), m.id, getattr(chat, "id", 0))
+                await asyncio.sleep(0.7)
+        except Exception:
+            log.warning("telegram search failed", exc_info=True)
+            if not msgs and not chans:
+                return None
     own = host.split("/", 1)[1].lower() if host.startswith("t.me/") else ""
     if own:  # посты из самого проверяемого канала независимыми не считаем
         msgs = [m for m in msgs if not (m["url"] or "").lower().startswith(f"https://t.me/{own}/")]
-    return classify_posts(msgs, needles)
+    res = classify_posts(msgs, needles)
+    res["chans"] = chans
+    return res
 
 
 def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
@@ -382,7 +392,7 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
         return web
     web = dict(web) if web else {"verdict": "no_data", "summary": "", "scam_reports": 0, "positive_reports": 0, "sources": [],
                                   "checked": 0, "mode": "free"}
-    web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd")}
+    web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd", "chans")}
     web.pop("search_failed", None) if tgp["found"] else None
     web["scam_reports"] = min(20, web.get("scam_reports", 0) + tgp["neg"])
     web["positive_reports"] = min(20, web.get("positive_reports", 0) + tgp["pos"])
@@ -391,8 +401,8 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
         used = web.get("checked", 0) + tgp["found"] - tgp["promo"]
         web["verdict"] = ("no_data" if used < 2 else "negative" if n >= 2 and n >= 2 * g else "positive" if g >= 2 and g >= 2 * n
                           else "mixed" if n and g else "no_data")
-    if tgp["found"]:
-        extra = f" В Telegram найдено постов: {tgp['found']}, жалоб: {tgp['neg']}" + (f", про выводы: {tgp['wd']}" if tgp.get("wd") else "") + (f", похоже на рекламу: {tgp['promo']}" if tgp["promo"] else "") + "."
+    if tgp["found"] or tgp.get("chans"):
+        extra = (f" В базе каналов: {tgp['chans']}." if tgp.get("chans") is not None else "") + f" В Telegram найдено постов: {tgp['found']}, жалоб: {tgp['neg']}" + (f", про выводы: {tgp['wd']}" if tgp.get("wd") else "") + (f", похоже на рекламу: {tgp['promo']}" if tgp["promo"] else "") + "."
         web["summary"] = (web.get("summary", "").replace(" Упрощённая проверка без ИИ.", "") + extra + (" Упрощённая проверка без ИИ." if web.get("mode") == "free" else "")).strip()
     web["sources"] = (tgp["sources"][:5] + web.get("sources", []))[:9]
     return web
