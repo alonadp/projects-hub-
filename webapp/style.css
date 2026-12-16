@@ -238,3 +238,13 @@ i{font-style:normal}
 .c2h .ic{color:var(--accent)}.c2h span{margin-left:auto;color:var(--mut);font-weight:500;font-size:13px;text-transform:none}
 .card2 ul{margin:0 0 14px;padding-left:18px;color:#d3d8c9;font-size:14px;line-height:1.55}
 .reflink{padding:11px 12px;margin-bottom:10px;border-radius:12px;background:var(--s2);color:var(--accent);font-size:13px;word-break:break-all}
+
+/* индекс риска и калькулятор */
+.risk .rsc{font:700 26px/1 var(--display);color:var(--mut)}.risk .rsc small{font:500 12px var(--display);color:var(--mut);margin-left:4px;text-transform:none}
+.risk .rsc.good{color:var(--good)}.risk .rsc.mid{color:var(--mid)}.risk .rsc.bad{color:var(--bad)}
+.rbar{height:6px;border-radius:6px;background:var(--s2);margin:10px 0;overflow:hidden}.rbar i{display:block;height:100%;border-radius:6px;background:var(--mut)}
+.rbar i.good{background:var(--good)}.rbar i.mid{background:var(--mid)}.rbar i.bad{background:var(--bad)}
+.rlist{list-style:none;margin:6px 0 0;padding:0;font-size:13.5px}.rlist li{padding:3px 0;color:var(--mut)}
+.rlist li.bad{color:#ff9d93}.rlist li.ok{color:#c9d8a6}
+.calcout{margin-top:6px}.crow2{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
+.crow2 b{font:700 18px var(--display);color:var(--accent)}

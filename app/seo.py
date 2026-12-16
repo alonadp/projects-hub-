@@ -102,6 +102,7 @@ async def project_page(request: Request, pid: int):
 <div class="grid"><div class="k"><b>{p['paid']}</b>платит</div><div class="k"><b>{p['unpaid'] + p['scam']}</b>не платит</div>
 <div class="k"><b>{p['proofs']}</b>пруфов выплат</div><div class="k"><b>{p['up']}</b>голосов «за»</div>
 <div class="k"><b>{'—' if p['uptime'] is None else str(p['uptime']) + '%'}</b>доступность за 7 дней</div><div class="k"><b>{status}</b>сейчас</div></div>
+<h2>Индекс риска скама</h2><div class="card"><div class="muted">{ {"low":"Низкий","mid":"Средний","high":"Высокий","unknown":"Мало данных"}[p['risk']['level']] }{'' if p['risk']['level']=='unknown' else ', ' + str(p['risk']['score']) + '/100'}</div><ul>{''.join('<li>' + e(x['t']) + '</li>' for x in p['risk']['reasons'])}</ul></div>
 {('<h2>Как зарабатывать</h2><p>' + desc_html + '</p>') if desc_html else ''}
 <div class="row">{btns}</div>
 <p class="muted">Категория: <span class="tag">{e(cname)}</span>{'<span class="tag">Проверено командой</span>' if p['verified'] else ''}</p>"""
@@ -113,7 +114,7 @@ async def project_page(request: Request, pid: int):
     return page(request, title=f"{p['name']}: отзывы, выплаты и проверка | Radarapps",
                 desc=f"{p['short_desc']} Доверие {p['trust']}/100, пруфов выплат: {p['proofs']}, доступность за 7 дней: "
                      f"{'нет данных' if p['uptime'] is None else str(p['uptime']) + '%'}."[:300],
-                path=f"/p/{pid}", body=body, ld=ld, noindex=p["flag"])
+                path=f"/p/{pid}", body=body, ld=ld, noindex=p["flag"] or p["risk"]["level"] == "high")
 
 
 @router.get("/robots.txt", include_in_schema=False)

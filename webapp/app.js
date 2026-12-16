@@ -83,6 +83,7 @@ const IC = {
   paid: '<path fill-rule="evenodd" d="M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm9 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM5 9.5h2v1H5zm12 4h2v1h-2z"/>',
   wait: '<path d="M6 2h12v4.5a2 2 0 0 1-.6 1.4L13.5 12l3.9 4.1a2 2 0 0 1 .6 1.4V22H6v-4.5a2 2 0 0 1 .6-1.4l3.9-4.1-3.9-4.1A2 2 0 0 1 6 6.5V2z"/>',
   flag: '<path d="M5 2.5a1 1 0 0 1 2 0v19a1 1 0 0 1-2 0z"/><path d="M8 3.5h11.5l-2.6 4.6 2.6 4.6H8z"/>',
+  calc: '<path fill-rule="evenodd" d="M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 2.5v3h10v-3H7zM7.5 11a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zm4.5 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zm4.5 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zM7.5 15.6a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zm4.5 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zm4.5 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z"/>',
   alert: '<path fill-rule="evenodd" d="M12 2.6 22.4 20.6H1.6L12 2.6zM11 9v5.2h2V9h-2zm0 6.6v2h2v-2h-2z"/>',
   /* интерфейс */
   chat: '<path d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-7l-5.2 4V18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/>',
@@ -118,7 +119,7 @@ function card(p) {
   return `<article class="pcard" data-act="open" data-id="${p.id}">
     <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
     <div class="pmain">
-      <div class="ptitle"><b>${esc(p.name)}</b>${vbadge(p)}${dotHtml(p)}${p.flag ? '<span class="tag warn">скам?</span>' : ''}</div>
+      <div class="ptitle"><b>${esc(p.name)}</b>${vbadge(p)}${dotHtml(p)}${p.flag ? '<span class="tag warn">скам?</span>' : p.risk && p.risk.level === 'high' ? '<span class="tag warn">риск</span>' : ''}</div>
       <div class="pdesc">${esc(p.short_desc)}</div>
       <div class="pmeta"><span class="mc">${catHtml(p.category)}</span><i>·</i><span class="mc">${ic('up', 13)} ${p.up}</span><i>·</i><span class="mc">${ic('chat', 13)} ${p.comments}</span></div>
     </div>
@@ -242,6 +243,7 @@ function paintProject() {
       <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
       <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
     </div>
+    ${riskHtml(p)}
     ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
     ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
     <div class="box">
@@ -255,6 +257,48 @@ function paintProject() {
     </div>
     ${proofsHtml(p)}
     ${ownerHtml(p)}`;
+}
+const RISK_LBL = { low: 'низкий', mid: 'средний', high: 'высокий', unknown: 'мало данных' };
+function riskHtml(p) {
+  const r = p.risk; if (!r) return '';
+  const cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
+  const rows = r.reasons.map(x => `<li class="${x.bad ? 'bad' : 'ok'}">${x.bad ? '!' : '✓'} ${esc(x.t)}</li>`).join('');
+  return `<div class="box risk">
+    <div class="rrow"><span><b>Индекс риска скама</b></span><span class="rsc ${cls}">${r.level === 'unknown' ? '—' : r.score}<small>/100 · ${RISK_LBL[r.level]}</small></span></div>
+    <div class="rbar"><i class="${cls}" style="width:${r.level === 'unknown' ? 0 : Math.max(r.score, 3)}%"></i></div>
+    ${rows ? `<ul class="rlist">${rows}</ul>` : ''}
+    <div class="hint">Считается по отзывам, пруфам, возрасту сайта и доступности. Это подсказка, а не гарантия: вкладывай только то, что не жалко потерять.</div>
+    <button class="btn block" style="margin-top:10px" data-act="calc">${ic('calc', 18)} Калькулятор заработка</button></div>`;
+}
+function calcSheet() {
+  showSheet(`<h3>Калькулятор заработка</h3>
+    <p class="muted">Считает по твоим цифрам, не обещание дохода. Валюта любая, одна и та же во всех полях.</p>
+    <label class="f"><span>Сколько зарабатываешь в день</span><input id="c_day" type="number" inputmode="decimal" min="0" placeholder="Например, 0.5"></label>
+    <label class="f"><span>Минимум для вывода</span><input id="c_min" type="number" inputmode="decimal" min="0" placeholder="Например, 5"></label>
+    <label class="f"><span>Комиссия вывода, %</span><input id="c_fee" type="number" inputmode="decimal" min="0" max="99" value="0"></label>
+    <label class="f"><span>Вложение (если есть)</span><input id="c_inv" type="number" inputmode="decimal" min="0" value="0"></label>
+    <label class="f"><span>Активных дней в месяц</span><input id="c_days" type="number" inputmode="numeric" min="1" max="31" value="30"></label>
+    <div id="c_out" class="calcout"></div>`);
+  calcPaint();
+}
+function calcPaint() {
+  const out = $('#c_out'); if (!out) return;
+  const n = id => Math.max(0, parseFloat(($('#' + id) || {}).value) || 0);
+  const day = n('c_day'), min = n('c_min'), fee = Math.min(n('c_fee'), 99) / 100, inv = n('c_inv');
+  const days = Math.min(Math.max(n('c_days'), 1), 31);
+  if (!day) { out.innerHTML = '<div class="hint">Введи, сколько зарабатываешь в день.</div>'; return; }
+  const f = x => (Math.round(x * 100) / 100).toLocaleString('ru-RU');
+  const rows = [];
+  const d2w = min ? Math.ceil(min / (day * (days / 30))) : 0;
+  if (min) rows.push(['До первого вывода', d2w + ' дн.']);
+  const month = day * days * (1 - fee);
+  rows.push(['В месяц (после комиссии)', f(month)], ['За год', f(month * 12)]);
+  if (inv > 0) {
+    rows.push(['Окупаемость вложения', month > 0 ? Math.ceil(inv / (month / 30)) + ' дн.' : '—']);
+    rows.push(['Прибыль за год', f(month * 12 - inv)]);
+  }
+  out.innerHTML = rows.map(([a, b]) => `<div class="crow2"><span>${a}</span><b>${b}</b></div>`).join('') +
+    '<div class="hint">Реальный доход часто меняется: проверь отзывы и пруфы выплат на странице проекта.</div>';
 }
 function proofsHtml(p) {
   const th = S.proofs.map(r => `<button class="pthumb" data-act="zoom" data-id="${r.id}"><img loading="lazy" src="/api/proofs/${r.id}/img" alt="пруф"></button>`).join('');
@@ -479,6 +523,7 @@ const actions = {
     openLink(el.dataset.url);
   },
   proofsheet: () => proofSheet(),
+  calc: () => calcSheet(),
   claimsheet: () => claimSheet(),
   cabinet: () => cabinetSheet(),
   buy: (el) => buy(el.dataset.kind, S.pid),
@@ -559,6 +604,7 @@ document.addEventListener('change', async ev => {
   } catch (e) { toast(e.message); }
 });
 document.addEventListener('input', ev => {
+  if (ev.target.id && ev.target.id.startsWith('c_')) calcPaint();
   if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); const f = $('#feat'); if (f) f.innerHTML = featHtml(); }
 });
 document.addEventListener('keydown', ev => {

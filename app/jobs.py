@@ -9,7 +9,7 @@ import os
 import shutil
 import time
 
-from . import config, db, services
+from . import config, db, risk, services
 
 log = logging.getLogger("jobs")
 BACKUP_DIR = os.path.join(os.path.dirname(config.DB_PATH) or ".", "backups")
@@ -106,7 +106,7 @@ async def top5_text(bot_username: str = "") -> str | None:
     rows = await db.q(services.BASE + " WHERE p.status='approved' AND p.online IS NOT 0",
                       {"uid": 0, "since": int(time.time()) - 7 * 86400})
     items = [services.enrich(r, 0) for r in rows]
-    items = [i for i in items if i["trust"] >= 45 and not i["flag"]]
+    items = [i for i in items if i["trust"] >= 45 and not i["flag"] and i["risk"]["level"] != "high"]
     if not items:
         return None
     items.sort(key=lambda i: (-i["trust"], -(i["up"] or 0)))
@@ -178,7 +178,16 @@ async def run_scheduler(bot) -> None:
             except Exception:
                 log.exception("digest failed")
 
-    await asyncio.gather(backup_job(), report_job(), digest_job())
+    async def intel_job():
+        await asyncio.sleep(120)
+        while True:
+            try:
+                log.info("intel refreshed for %d projects", await risk.refresh_intel())
+            except Exception:
+                log.exception("intel failed")
+            await asyncio.sleep(6 * 3600)
+
+    await asyncio.gather(backup_job(), report_job(), digest_job(), intel_job())
 
 
 async def send_digest(bot, to_admin_only: bool = False) -> str:

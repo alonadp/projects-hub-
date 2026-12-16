@@ -1,6 +1,6 @@
 import time
 
-from . import db
+from . import db, risk
 
 BASE = """
 SELECT p.*,
@@ -47,7 +47,11 @@ def enrich(r: dict, uid: int) -> dict:
         r["up"], r["down"], r["paid"], r["unpaid"], r["scam"], smooth, r["online"], r["proofs"]
     )
     now = int(time.time())
+    rk = risk.compute(up=r["up"], down=r["down"], paid=r["paid"], unpaid=r["unpaid"], scam=r["scam"], proofs=r["proofs"],
+                      uptime=smooth, online=r["online"], verified=bool(r["verified"]), url=r["url"],
+                      domain_created=r["domain_created"], ssl_state=r["ssl_state"], now=now)
     return {
+        "risk": rk, "domain_created": r["domain_created"],
         "id": r["id"], "name": r["name"], "category": r["category"],
         "short_desc": r["short_desc"], "description": r["description"],
         "url": r["url"], "tg_url": r["tg_url"], "status": r["status"],
