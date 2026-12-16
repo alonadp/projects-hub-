@@ -19,7 +19,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import config, db, ingest, jobs, monitor, services, siteinfo, social, webintel
+from . import check, config, db, ingest, jobs, monitor, services, siteinfo, social, webintel
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -618,6 +618,35 @@ async def cb_ref_question(c: CallbackQuery):
     await c.answer()
 
 
+async def do_check(m: Message, raw: str) -> None:
+    """SCAM CHECK из чата: ссылка из команды, текста или пересланного поста."""
+    uid = m.from_user.id
+    row = await db.q1("SELECT pro_until FROM users WHERE id=?", (uid,))
+    pro = bool(row and row["pro_until"] > time.time())
+    note = await m.answer("🛡 Проверяю: домен, сайт, отзывы в сети. Это займёт до минуты…")
+    try:
+        r = await check.run(raw, uid, is_admin(uid), pro)
+    except check.CheckError as ex:
+        await note.edit_text(str(ex))
+        return
+    except Exception:
+        log.exception("check failed")
+        await note.edit_text("Не получилось проверить, попробуй позже.")
+        return
+    await note.edit_text(check.to_text(r), disable_web_page_preview=True,
+                         reply_markup=open_kb(r.get("catalog_id"), "🚀 Открыть в каталоге") if r.get("catalog_id") else open_kb())
+
+
+@router.message(Command("check"))
+async def cmd_check(m: Message, command: CommandObject):
+    if m.chat.type != "private":
+        return
+    raw = (command.args or "").strip()
+    if not raw:
+        return await m.answer("Пришли ссылку после команды: <code>/check example.com</code>\nИли просто перешли мне пост с проектом.")
+    await do_check(m, raw)
+
+
 @router.message(Command("cancel"))
 async def cmd_cancel(m: Message):
     if is_admin(m.from_user.id) and WAIT_REF.pop(m.from_user.id, None):
@@ -700,15 +729,20 @@ async def cmd_admin(m: Message):
     await m.answer(
         "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
         "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
-        "/pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
+        "/check ссылка — проверка на скам · /pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
 
 
 @router.message((F.text | F.caption) & (F.chat.type == "private"))
 async def on_admin_post(m: Message):
     """Админ переслал пост или прислал текст: разбираем и присылаем карточку на проверку."""
-    if not is_admin(m.from_user.id) or (m.text or "").startswith("/"):
+    if (m.text or "").startswith("/"):
         return
+    if not is_admin(m.from_user.id):  # обычный человек: ссылка или пересланный пост → проверка на скам
+        urls = msg_urls(m)
+        if urls:
+            return await do_check(m, urls[0])
+        return await m.answer("Пришли ссылку на сайт или бота, или перешли пост с проектом. Я проверю на скам.", reply_markup=open_kb())
     if m.from_user.id in WAIT_REF:
         urls = msg_urls(m)
         if len(urls) == 1 and len((m.text or "").strip()) < 400:

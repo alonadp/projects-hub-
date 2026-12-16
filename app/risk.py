@@ -50,7 +50,7 @@ def domain_info(url: str, created: int, now: int | None = None) -> dict | None:
     return {"host": host, "created": created, "age_days": days, "age": age_text(days)}
 
 
-def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, url, domain_created, ssl_state, ext=None, now=None):
+def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, url, domain_created, ssl_state, ext=None, now=None, open_data=False):
     """→ {"score": 0..100, "level": low|mid|high|unknown, "reasons": [{"t": текст, "bad": bool}]}"""
     now = now or int(time.time())
     pts, why = 0, []
@@ -130,8 +130,11 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     data_points = total + up + down
     level = "high" if score >= 55 else "mid" if score >= 25 else "low"
     if data_points < 3 and level == "low":
-        level = "unknown"
-        why.insert(0, ("пока мало отзывов, оценка предварительная", False))
+        if open_data and (domain_created or ext):  # ссылка не из каталога: отзывов людей нет, оцениваем по открытым данным
+            why.insert(0, ("отзывов людей в каталоге нет, оценка только по открытым данным", False))
+        else:
+            level = "unknown"
+            why.insert(0, ("пока мало отзывов, оценка предварительная", False))
     return {"score": score, "level": level, "reasons": [{"t": t, "bad": b} for t, b in why][:6]}
 
 

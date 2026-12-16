@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import config, db, match, risk, services, siteinfo, social, webintel
+from . import check, config, db, match, risk, services, siteinfo, social, webintel
 from .auth import current_user
 from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
                   notify_admins_proof, notify_users)
@@ -96,6 +96,20 @@ class QuizIn(BaseModel):
     invest: str = ""
     time: str = ""
     skip: bool = False
+
+
+class CheckIn(BaseModel):
+    url: str = Field(min_length=3, max_length=300)
+
+
+@router.post("/check")
+async def check_link(body: CheckIn, user=Depends(current_user)):
+    """SCAM CHECK по любой ссылке (не только из каталога)."""
+    pro = (await db.q1("SELECT pro_until FROM users WHERE id=?", (user["id"],)) or {}).get("pro_until", 0) > time.time()
+    try:
+        return await check.run(body.url, user["id"], bool(user["is_admin"]), pro)
+    except check.CheckError as ex:
+        raise HTTPException(ex.code, str(ex))
 
 
 @router.get("/match")

@@ -1,0 +1,164 @@
+"""SCAM CHECK по любой ссылке: человек вставляет адрес сайта или бота, бот собирает открытые данные и даёт заключение.
+Используются те же проверки, что и для проектов каталога: возраст домена, HTTPS, текст сайта, отзывы в сети, Telegram-канал."""
+import asyncio
+import json
+import logging
+import time
+from urllib.parse import urlsplit
+
+import httpx
+
+from . import config, db, risk, services, siteinfo, webintel
+
+log = logging.getLogger("check")
+CACHE_H = 12
+
+STATUS = {
+    "confirmed": "Есть независимые подтверждения",
+    "warning": "Обнаружены тревожные признаки",
+    "serious": "Есть серьёзные сигналы риска",
+    "unknown": "Пока невозможно сделать вывод",
+}
+
+
+class CheckError(Exception):
+    def __init__(self, msg: str, code: int = 400):
+        super().__init__(msg)
+        self.code = code
+
+
+def parse_target(raw: str) -> tuple[str, str, str]:
+    """→ (ссылка, ключ для кэша, имя для поиска). CheckError, если это не похоже на адрес."""
+    raw = (raw or "").strip().split()[0] if (raw or "").strip() else ""
+    url = services.normalize_url(raw)
+    p = urlsplit(url)
+    host = (p.hostname or "").lower().removeprefix("www.")
+    if not host or "." not in host or len(url) > 300 or p.scheme not in ("http", "https"):
+        raise CheckError("Не похоже на ссылку. Пришли адрес сайта или бота, например example.com или t.me/name_bot")
+    if host in ("t.me", "telegram.me"):
+        seg = p.path.strip("/").split("/")[0]
+        if not seg or seg.startswith("+") or seg.lower() in ("joinchat", "addstickers", "share", "s"):
+            raise CheckError("Для Telegram пришли ссылку на бота или канал вида t.me/название")
+        return f"https://t.me/{seg}", f"t.me/{seg.lower()}", seg
+    key = risk.registrable(host)
+    return f"{p.scheme}://{p.netloc}{p.path or ''}".rstrip("/"), key, key.split(".")[0]
+
+
+def status_of(level: str, web: dict | None, score: int) -> str:
+    v = (web or {}).get("verdict")
+    if level == "high" or v == "negative":
+        return "serious"
+    if level == "mid":
+        return "warning"
+    if level == "low" and v == "positive" and (web or {}).get("positive_reports", 0) >= 2:
+        return "confirmed"
+    return "unknown"
+
+
+async def _quota(user_id: int, is_admin: bool, pro: bool) -> None:
+    if is_admin:
+        return
+    limit = config.SCAN_PER_DAY_PRO if pro else config.SCAN_PER_DAY
+    used = (await db.q1("SELECT COUNT(*) n FROM check_log WHERE user_id=? AND ts>?", (user_id, int(time.time()) - 86400)))["n"]
+    if used >= limit:
+        raise CheckError(f"Лимит проверок на сегодня исчерпан ({limit})." + ("" if pro else " С PRO их больше."), 429)
+
+
+async def _collect(url: str, key: str, name: str) -> dict:
+    is_tg = key.startswith("t.me/")
+    host = urlsplit(url).hostname or ""
+    now = int(time.time())
+    created = 0
+    ssl_state = 0
+    text = ""
+    if not is_tg:
+        import socket
+        try:
+            await asyncio.to_thread(socket.getaddrinfo, host, 443)
+        except socket.gaierror:
+            raise CheckError("Такого сайта не нашла: домен не существует или не открывается. Проверь, нет ли опечатки в адресе.")
+        if not await asyncio.to_thread(siteinfo._public_ip, host):
+            raise CheckError("Эту ссылку проверить нельзя: адрес не публичный.")
+
+        async def dom():
+            async with httpx.AsyncClient() as c:
+                return await risk.whois_created(c, risk.registrable(host))
+        created, ssl_state, text = await asyncio.gather(
+            dom(), risk.ssl_check(host) if url.startswith("https") else asyncio.sleep(0, 0), siteinfo.fetch_text(url, 7000),
+            return_exceptions=True)
+        created = created if isinstance(created, int) else 0
+        ssl_state = ssl_state if isinstance(ssl_state, int) else 0
+        text = text if isinstance(text, str) else ""
+    use_ai = bool(config.ANTHROPIC_API_KEY) and not config.WEB_FREE
+    site = None
+    if text:
+        try:
+            raw = (await siteinfo.ai_extract(text) if use_ai else None) or siteinfo.heuristic_extract(text)
+            site = siteinfo.clean(raw)
+        except Exception:
+            log.exception("site extract")
+    web_fn = webintel.web_report if use_ai else webintel.free_web_report
+    web, tg = await asyncio.gather(web_fn(name, url), webintel.tg_stats(webintel.tg_username(url, "")), return_exceptions=True)
+    web = web if isinstance(web, dict) else None
+    tg = tg if isinstance(tg, dict) else None
+    ext = {"web": web, "tg": tg, "ts": now} if (web or tg) else None
+    rk = risk.compute(up=0, down=0, paid=0, unpaid=0, scam=0, proofs=0, uptime=None, online=(1 if text else None), verified=False,
+                      url=url, domain_created=created, ssl_state=ssl_state, ext=ext, now=now, open_data=True)
+    return {
+        "url": url, "key": key, "name": name, "risk": rk, "domain": risk.domain_info(url, created, now), "ssl_state": ssl_state,
+        "ext": ext, "site": site, "status": status_of(rk["level"], web, rk["score"]), "ts": now,
+        "reachable": bool(text) if not is_tg else None,
+    }
+
+
+async def run(raw: str, user_id: int, is_admin: bool = False, pro: bool = False) -> dict:
+    """Проверить ссылку. Свежий результат (до CACHE_H часов) берётся из кэша и лимит не тратит."""
+    url, key, name = parse_target(raw)
+    now = int(time.time())
+    row = await db.q1("SELECT data, ts FROM link_checks WHERE key=?", (key,))
+    if row and row["ts"] > now - CACHE_H * 3600:
+        res = json.loads(row["data"])
+        res["cached"] = True
+    else:
+        await _quota(user_id, is_admin, pro)
+        await db.run("INSERT INTO check_log(user_id, key, ts) VALUES(?,?,?)", (user_id, key, now))
+        try:
+            res = await asyncio.wait_for(_collect(url, key, name), 100)
+        except asyncio.TimeoutError:
+            raise CheckError("Проверка заняла слишком много времени. Попробуй позже.", 504)
+        await db.run("INSERT INTO link_checks(key, url, data, ts) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET url=excluded.url, data=excluded.data, ts=excluded.ts",
+                     (key, url, json.dumps(res, ensure_ascii=False), now))
+        res["cached"] = False
+    res["status_text"] = STATUS[res["status"]]
+    # если проект уже есть в каталоге, подскажем его
+    for p in await db.q("SELECT id, url FROM projects WHERE status='approved'"):
+        from . import ingest
+        if ingest.url_key(p["url"]) == ingest.url_key(url) or (not key.startswith("t.me/") and risk.registrable(urlsplit(p["url"]).netloc.lower().split(":")[0]) == key):
+            res["catalog_id"] = p["id"]
+            break
+    return res
+
+
+def to_text(r: dict) -> str:
+    """Короткий ответ для бота (HTML)."""
+    from html import escape as e
+    rk = r["risk"]
+    icon = {"confirmed": "🟢", "warning": "🟡", "serious": "🔴", "unknown": "⚪️"}[r["status"]]
+    lines = [f"🛡 <b>SCAM CHECK</b>", f"<b>{e(r['key'])}</b>", "", f"{icon} <b>{r['status_text']}</b>"]
+    lines.append(f"Риск: {'?' if rk['level'] == 'unknown' else str(rk['score']) + '/100'}")
+    d = r.get("domain")
+    if d:
+        lines.append(f"Возраст домена: <b>{e(d['age']) if d.get('age') else 'не удалось определить'}</b>")
+    for x in rk["reasons"][:5]:
+        lines.append(f"{'⚠️' if x['bad'] else '✅'} {e(x['t'])}")
+    w = (r.get("ext") or {}).get("web")
+    if w:
+        lines.append(f"\n<b>В сети:</b> {e(w['summary'])}" if w.get("summary") else "")
+        for s in (w.get("sources") or [])[:3]:
+            lines.append(f"• <a href=\"{e(s['url'], quote=True)}\">{e(s['title'])}</a>")
+    else:
+        lines.append("\nОтзывы в сети найти не удалось, поисковик не ответил.")
+    if r.get("catalog_id"):
+        lines.append("\nПроект есть в каталоге: там голоса и отзывы людей.")
+    lines.append("\n<i>Автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</i>")
+    return "\n".join(x for x in lines if x is not None)

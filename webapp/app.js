@@ -171,6 +171,7 @@ function filtered() {
 function catalogView() {
   return `
   <header class="top"><h1>Проекты</h1><button class="add" data-act="addproject">${ic('plus', 14)} Добавить</button></header>
+  <button class="chk" data-act="checksheet">${ic('shield', 26)}<span><b>SCAM CHECK</b><small>Вставь ссылку на сайт или бота и узнай, есть ли риск</small></span></button>
   <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект" value="${esc(S.q)}" autocomplete="off"></label>
   <div class="chips">
@@ -314,7 +315,7 @@ function domainHtml(p) {
 }
 function scanResultHtml(p, meta) {
   const r = p.risk, cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
-  const verdict = { low: 'Явных признаков скама не найдено', mid: 'Есть тревожные признаки, будь осторожен', high: 'Высокий риск скама, лучше не вкладывать', unknown: 'Данных пока мало для уверенной оценки' }[r.level];
+  const verdict = p.status_text || { low: 'Явных признаков скама не найдено', mid: 'Есть тревожные признаки, будь осторожен', high: 'Высокий риск скама, лучше не вкладывать', unknown: 'Данных пока мало для уверенной оценки' }[r.level];
   const rows = r.reasons.map(x => `<li class="${x.bad ? 'bad' : 'ok'}">${x.bad ? '!' : '✓'} ${esc(x.t)}</li>`).join('');
   const w = p.ext && p.ext.web;
   const web = w ? `<div class="crow2" style="display:block"><b class="sm" style="max-width:none;text-align:left">В сети: ${esc(({ positive: 'в основном положительно', mixed: 'мнения разные', negative: 'пишут о проблемах', no_data: 'независимых данных не нашли' })[w.verdict])}</b>
@@ -323,9 +324,28 @@ function scanResultHtml(p, meta) {
       ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${x.tone ? `<span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>` : ''}${esc(x.title)} ${ic('out', 12)}</button>`).join('')}</div>` : `<div class="hint">Отзывы в сети найти не удалось: поисковик не ответил. Попробуй позже.</div>`;
   const when = meta && meta.cached ? 'Проверка свежая, показан недавний результат.' : 'Данные только что обновлены.';
   return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
-    <p><b>${verdict}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
+    <p><b>${esc(verdict)}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
+    ${p.site && p.status_text ? siteHtml(p) : ''}${p.catalog_id ? `<button class="btn block" style="margin-top:10px" data-act="open" data-id="${p.catalog_id}">Открыть в каталоге: голоса и отзывы людей</button>` : ''}
     <div class="hint">${when} Это автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</div>
     <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;
+}
+function checkSheet(prefill) {
+  showSheet(`<h3>SCAM CHECK</h3>
+    <p class="muted">Вставь адрес сайта, бота или канала. Проверю возраст домена, сайт и отзывы в интернете.</p>
+    <label class="f"><span>Ссылка</span><input id="chk_url" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="example.com или t.me/name_bot" value="${esc(prefill || '')}"></label>
+    <button class="btn main block" data-act="runcheck">${ic('shield', 18)} Проверить</button>
+    <div class="hint" style="margin-top:8px">Результат автоматический, это подсказка, а не гарантия. Свежие проверки хранятся 12 часов и лимит не тратят.</div>`);
+  setTimeout(() => { const i = $('#chk_url'); if (i && !prefill) i.focus(); }, 150);
+}
+async function runCheck() {
+  const url = ($('#chk_url') || {}).value;
+  if (!url || url.trim().length < 3) throw new Error('Вставь ссылку');
+  showSheet(`<h3>SCAM CHECK</h3><div class="scanwait"><i class="spin"></i><p class="muted">Проверяю домен, сайт и отзывы в интернете. Это может занять до минуты.</p></div>`);
+  try {
+    const r = await api('/check', { method: 'POST', body: { url: url.trim() } });
+    const box = $('.sheet-box'); if (!box) return;
+    box.innerHTML = `<h3>${esc(r.key)}</h3>${scanResultHtml(r, { cached: r.cached })}`;
+  } catch (e) { checkSheet(url); toast(e.message); }
 }
 async function runScan() {
   showSheet(`<h3>Проверка на скам</h3><div class="scanwait"><i class="spin"></i><p class="muted">Проверяю домен, сертификат, сайт проекта и отзывы в интернете. Это может занять до минуты.</p></div>`);
@@ -661,6 +681,8 @@ const actions = {
   proofsheet: () => proofSheet(),
   calc: () => calcSheet(),
   scan: () => runScan(),
+  checksheet: () => checkSheet(),
+  runcheck: () => runCheck(),
   earnsheet: () => earnSheet(),
   sendearn: async () => {
     const amount = parseFloat($('#e_amount').value), days = parseInt($('#e_days').value, 10);

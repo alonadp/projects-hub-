@@ -103,6 +103,9 @@ CREATE TABLE IF NOT EXISTS scans(                 -- проверки «на с�
   project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_scans_user ON scans(user_id, ts);
+CREATE TABLE IF NOT EXISTS link_checks(key TEXT PRIMARY KEY, url TEXT NOT NULL, data TEXT NOT NULL, ts INTEGER NOT NULL);   -- кэш проверок любых ссылок
+CREATE TABLE IF NOT EXISTS check_log(user_id INTEGER NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_checklog_user ON check_log(user_id, ts);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL, kind TEXT NOT NULL, project_id INTEGER,
