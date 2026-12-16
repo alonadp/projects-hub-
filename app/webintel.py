@@ -182,7 +182,7 @@ def _ddg(query: str, backend: str = "auto") -> list[dict]:
 
 def queries(name: str, host: str) -> list[str]:
     if host.startswith("t.me/"):
-        q = [f'"{host}" отзывы', f'"@{name}" отзывы скам', f'"{host}" scam OR legit', f'"{name}" бот отзывы выплаты',
+        q = [f'site:t.me/s "@{name}"', f'"{host}" отзывы', f'"@{name}" отзывы скам', f'"{host}" scam OR legit', f'"{name}" бот отзывы выплаты',
              f'"{name}" развод не платит', f'site:reddit.com "{name}"']
         return q if len(name) >= 4 else q[:3]
     q = [f'"{host}" отзывы', f'"{host}" развод скам не платит', f'{host} scam OR legit review', f'"{host}" выплаты вывод',
@@ -305,7 +305,7 @@ def _aliases(name: str, host: str) -> tuple[list[str], list[str]]:
     return ([host] + [w for w in words if len(w) >= 5 and w != host], words)
 
 
-TOPICS = ("вывод", "выплата", "не платит", "скам", "отзывы", "withdraw")
+TOPICS = ("вывод", "не платит", "скам", "выплата", "отзывы", "withdraw")
 
 
 async def _public_posts(client, q: str) -> list[tuple]:
@@ -314,10 +314,15 @@ async def _public_posts(client, q: str) -> list[tuple]:
     from telethon.tl.functions.channels import CheckSearchPostsFloodRequest, SearchPostsRequest
     from telethon.tl.types import InputPeerEmpty
     fl = await client(CheckSearchPostsFloodRequest(query=q))
+    stars = 0
     if not (getattr(fl, "query_is_free", False) or getattr(fl, "remains", 0) > 0):
-        log.info("searchPosts: free quota is over")
-        return []
-    res = await client(SearchPostsRequest(offset_rate=0, offset_peer=InputPeerEmpty(), offset_id=0, limit=100, query=q))
+        cost = int(getattr(fl, "stars_amount", 0) or 0)
+        if not (config.TG_SEARCH_STARS and 0 < cost <= config.TG_SEARCH_STARS):
+            log.info("searchPosts: free quota is over")
+            return []
+        stars = cost  # владелец разрешил платить за запрос Stars
+    res = await client(SearchPostsRequest(offset_rate=0, offset_peer=InputPeerEmpty(), offset_id=0, limit=100, query=q,
+                                          **({"allow_paid_stars": stars} if stars else {})))
     chats = {c.id: c for c in getattr(res, "chats", [])}
     out = []
     for m in getattr(res, "messages", []):
@@ -328,6 +333,28 @@ async def _public_posts(client, q: str) -> list[tuple]:
             links += [getattr(b, "url", "") or "" for b in row.buttons]
         out.append((getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chats.get(cid), "username", None), m.id, cid))
     return out
+
+
+async def _grow_index(client, msgs: list[dict], needles: list[str], own: str) -> None:
+    """Каналы, где нашли упоминание проекта, добавляем в базу: дальше следим за ними без вступления."""
+    try:
+        from . import config as cfg, db, tgindex
+        low = [n.lower() for n in needles]
+        found = []
+        for m in msgs:
+            blob = ((m.get("text") or "") + " " + (m.get("links") or "")).lower()
+            u = (m.get("chan") or "").lstrip("@").lower()
+            if u and u != own and u not in found and any(n in blob for n in low):
+                found.append(u)
+        if not found:
+            return
+        known = {r["username"] for r in await db.q("SELECT username FROM tg_watch")}
+        room = cfg.WATCH_MAX - await tgindex.count()
+        new = [u for u in found if u not in known][:max(0, min(3, room))]
+        if new:
+            await tgindex.add_many(client, new, pause=3)
+    except Exception:
+        log.warning("grow index failed", exc_info=True)
 
 
 async def tg_posts(name: str, host: str) -> dict | None:
@@ -363,7 +390,7 @@ async def tg_posts(name: str, host: str) -> dict | None:
             for qi, q in enumerate((mention_q + topic_q)[:9]):
                 # 1) поиск по публичным постам всего Telegram (бесплатных запросов в день мало)
                 try:
-                    for t_, l_, u_, i_, c_ in (await _public_posts(client, q) if qi < 2 else []):
+                    for t_, l_, u_, i_, c_ in (await _public_posts(client, q) if qi < 4 else []):
                         add(t_, l_, u_, i_, c_)
                 except Exception:
                     log.info("public posts search unavailable", exc_info=True)
@@ -379,6 +406,8 @@ async def tg_posts(name: str, host: str) -> dict | None:
             if not msgs and not chans:
                 return None
     own = host.split("/", 1)[1].lower() if host.startswith("t.me/") else ""
+    if client:
+        asyncio.ensure_future(_grow_index(client, msgs, needles, own))
     if own:  # посты из самого проверяемого канала независимыми не считаем
         msgs = [m for m in msgs if not (m["url"] or "").lower().startswith(f"https://t.me/{own}/")]
     res = classify_posts(msgs, needles)

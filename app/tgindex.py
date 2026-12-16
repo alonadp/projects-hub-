@@ -177,3 +177,13 @@ async def cleanup() -> int:
     await db.run("DELETE FROM tg_index WHERE ts<?", (int(time.time()) - KEEP_DAYS * 86400,))
     r = await db.q1("SELECT COUNT(*) c FROM tg_index")
     return r["c"] if r else 0
+
+
+async def quota(client) -> str:
+    """Сколько осталось бесплатных запросов поиска по всем постам Telegram."""
+    from telethon.tl.functions.channels import CheckSearchPostsFloodRequest
+    try:
+        fl = await client(CheckSearchPostsFloodRequest(query="test"))
+        return f"бесплатных запросов сегодня: {getattr(fl, 'remains', '?')} из {getattr(fl, 'total_daily', '?')}"
+    except Exception:
+        return "лимит поиска узнать не удалось"

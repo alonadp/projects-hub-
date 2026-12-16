@@ -560,7 +560,9 @@ async def cmd_watchlist(m: Message):
     if not rows:
         return await m.answer("База каналов пустая. Добавь каналы: <code>/watch @канал1 @канал2</code> или жди автопоиска (раз в 12 часов).")
     ico = {"ok": "✅", "error": "❌", "skip": "➖"}
-    await m.answer(f"Постов в базе: {total['c']}\n" + "\n".join(f"{ico.get(r['status'], '•')} @{r['username']} · {r['n']} постов" for r in rows))
+    from . import tgindex, userbot
+    q = await tgindex.quota(userbot.CLIENT) if userbot.CLIENT else ""
+    await m.answer(f"Постов в базе: {total['c']}\nПоиск по всем постам Telegram: {q}\n" + "\n".join(f"{ico.get(r['status'], '•')} @{r['username']} · {r['n']} постов" for r in rows))
 
 
 @router.message(Command("unwatch"))
