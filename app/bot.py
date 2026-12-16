@@ -19,7 +19,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import config, db, ingest, jobs, monitor, services, social
+from . import config, db, ingest, jobs, monitor, services, siteinfo, social
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -100,6 +100,13 @@ async def notify_admins_new_project(pid: int) -> None:
             log.exception("cannot notify admin %s", admin)
 
 
+async def _analyze_quiet(pid: int) -> None:
+    try:
+        await siteinfo.analyze(pid)
+    except Exception:
+        log.exception("site analyze %s", pid)
+
+
 async def approve_project(pid: int) -> dict | None:
     p = await db.q1("SELECT * FROM projects WHERE id=?", (pid,))
     if not p or p["status"] == "approved":
@@ -107,6 +114,7 @@ async def approve_project(pid: int) -> dict | None:
     await db.run("UPDATE projects SET status='approved', created_at=? WHERE id=?", (int(time.time()), pid))
     await services.add_event("project_added", pid, p["submitted_by"])
     asyncio.create_task(monitor.check_by_id(pid))
+    asyncio.create_task(_analyze_quiet(pid))
     pro = await db.q("SELECT id FROM users WHERE pro_until>? AND is_banned=0", (int(time.time()),))
     pro_ids = [r["id"] for r in pro if r["id"] != p["submitted_by"]]
     if pro_ids:
@@ -480,6 +488,22 @@ async def cmd_backup(m: Message):
         await m.answer("Не получилось, смотри логи сервера.")
 
 
+@router.message(Command("analyze"))
+async def cmd_analyze(m: Message, command: CommandObject):
+    """/analyze id — прочитать сайт проекта ИИ и сохранить заявленные условия"""
+    if not is_admin(m.from_user.id):
+        return
+    arg = (command.args or "").strip()
+    if not arg.isdigit():
+        return await m.answer("Формат: <code>/analyze id_проекта</code>")
+    await bot.send_chat_action(m.chat.id, "typing")
+    r = await siteinfo.analyze(int(arg), force=True)
+    text = {"ok": "✅ Готово, условия появились на странице проекта.", "no_key": "Не задан ANTHROPIC_API_KEY.",
+            "no_page": "Не получилось прочитать сайт (закрыт, пустой или недоступен).", "no_data": "ИИ не ответил, попробуй позже.",
+            "skip": "Проект не найден."}[r]
+    await m.answer(text)
+
+
 @router.message(Command("digest"))
 async def cmd_digest(m: Message, command: CommandObject):
     """/digest — показать Топ-5 тебе; /digest send — опубликовать в DIGEST_CHAT."""
@@ -641,7 +665,7 @@ async def cmd_admin(m: Message):
     await m.answer(
         "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
         "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
-        "/pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
+        "/pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
 
 

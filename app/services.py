@@ -1,3 +1,5 @@
+import json
+import statistics
 import time
 
 from . import db, risk
@@ -51,6 +53,7 @@ def enrich(r: dict, uid: int) -> dict:
                       uptime=smooth, online=r["online"], verified=bool(r["verified"]), url=r["url"],
                       domain_created=r["domain_created"], ssl_state=r["ssl_state"], now=now)
     return {
+        "site": _site(r.get("site_info")),
         "risk": rk, "domain_created": r["domain_created"],
         "id": r["id"], "name": r["name"], "category": r["category"],
         "short_desc": r["short_desc"], "description": r["description"],
@@ -70,13 +73,41 @@ def enrich(r: dict, uid: int) -> dict:
     }
 
 
+def _site(raw) -> dict | None:
+    try:
+        d = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    return d if d and (d.get("min_withdrawal") or d.get("withdraw_methods") or d.get("how") or d.get("claimed_income")
+                       or d.get("fee_percent") is not None or d.get("needs_investment") is not None) else None
+
+
+async def earn_stats(pid: int, uid: int) -> dict:
+    """Что реально получают люди: медиана дохода в день (в $) по отчётам пользователей. До 3 отчётов цифру не показываем."""
+    rows = await db.q(
+        """SELECT e.user_id, e.amount, e.days,
+                  EXISTS(SELECT 1 FROM proofs r WHERE r.project_id=e.project_id AND r.user_id=e.user_id AND r.status='approved') AS pr
+           FROM earnings e WHERE e.project_id=?""", (pid,))
+    daily = sorted(r["amount"] / r["days"] for r in rows)
+    mine = next(({"amount": r["amount"], "days": r["days"]} for r in rows if r["user_id"] == uid), None)
+    out = {"n": len(rows), "with_proof": sum(r["pr"] for r in rows), "mine": mine, "median": None, "low": None, "high": None}
+    if len(rows) >= 3:
+        q = statistics.quantiles(daily, n=4, method="inclusive") if len(daily) >= 4 else [daily[0], statistics.median(daily), daily[-1]]
+        out.update(median=round(statistics.median(daily), 2), low=round(q[0], 2), high=round(q[2], 2))
+    return out
+
+
 def _since() -> int:
     return int(time.time()) - 7 * 86400
 
 
 async def get_project(pid: int, uid: int) -> dict | None:
     rows = await db.q(BASE + " WHERE p.id=:pid", {"uid": uid, "since": _since(), "pid": pid})
-    return enrich(rows[0], uid) if rows else None
+    if not rows:
+        return None
+    p = enrich(rows[0], uid)
+    p["earn"] = await earn_stats(pid, uid)
+    return p
 
 
 async def list_projects(uid: int, *, only_ids=None, cat=None, q=None, sort="trust") -> list[dict]:

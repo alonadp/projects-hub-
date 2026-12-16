@@ -4,7 +4,7 @@ import time
 from . import db
 
 LEVELS = [(0, "Новичок"), (20, "Тестер"), (60, "Проверяющий"), (150, "Эксперт"), (400, "Легенда")]
-XP = {"vote": 1, "verdict": 3, "comment": 2, "like": 1, "proof": 15, "ref": 10}
+XP = {"vote": 1, "verdict": 3, "comment": 2, "like": 1, "proof": 15, "ref": 10, "earn": 5}
 COMMENT_XP_PER_DAY = 5
 
 

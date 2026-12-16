@@ -60,6 +60,11 @@ class RefIn(BaseModel):
     code: str = Field(max_length=20)
 
 
+class EarnIn(BaseModel):
+    amount: float = Field(gt=0, le=100000)   # сколько получил, в долларах
+    days: int = Field(ge=1, le=365)          # за сколько дней
+
+
 class CommentIn(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
     parent_id: int | None = None
@@ -181,6 +186,23 @@ async def favorites(user=Depends(current_user)):
 
 
 # ───────────── комментарии ─────────────
+@router.post("/projects/{pid}/earning")
+async def add_earning(pid: int, body: EarnIn, user=Depends(current_user)):
+    """Отчёт «сколько реально получил»: один на человека и проект, можно обновить."""
+    await _approved_project(pid)
+    if body.amount / body.days > 10000:
+        raise HTTPException(400, "Слишком большая сумма в день, проверь цифры")
+    n = await db.q1("SELECT COUNT(*) n FROM earnings WHERE user_id=? AND ts>?", (user["id"], int(time.time()) - 86400))
+    if n["n"] >= 10:
+        raise HTTPException(429, "Сегодня уже достаточно отчётов, продолжи завтра")
+    await db.run(
+        """INSERT INTO earnings(project_id, user_id, amount, days, ts) VALUES(?,?,?,?,?)
+           ON CONFLICT(project_id, user_id) DO UPDATE SET amount=excluded.amount, days=excluded.days, ts=excluded.ts""",
+        (pid, user["id"], round(body.amount, 2), body.days, int(time.time())))
+    await social.award(user["id"], f"earn:{pid}", social.XP["earn"])
+    return await services.get_project(pid, user["id"])
+
+
 @router.get("/projects/{pid}/comments")
 async def comments(pid: int, user=Depends(current_user)):
     await _approved_project(pid)

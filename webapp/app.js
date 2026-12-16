@@ -255,6 +255,8 @@ function paintProject() {
         <div class="bar">${seg(p.paid, 'var(--good)')}${seg(p.unpaid, 'var(--mid)')}${seg(p.scam, 'var(--bad)')}</div></div>
       <div class="hint">Голосуй, только если пробовал сам. Повторное нажатие снимает голос.</div>
     </div>
+    ${siteHtml(p)}
+    ${earnHtml(p)}
     ${proofsHtml(p)}
     ${ownerHtml(p)}`;
 }
@@ -279,6 +281,15 @@ function calcSheet() {
     <label class="f"><span>Вложение (если есть)</span><input id="c_inv" type="number" inputmode="decimal" min="0" value="0"></label>
     <label class="f"><span>Активных дней в месяц</span><input id="c_days" type="number" inputmode="numeric" min="1" max="31" value="30"></label>
     <div id="c_out" class="calcout"></div>`);
+  const p = S.project || {}, e = p.earn || {}, w = p.site || {};
+  const set = (id, v) => { const el = $('#' + id); if (el && v != null) el.value = v; };
+  const notes = [];
+  if (e.median != null) { set('c_day', e.median); notes.push(`заработок в день: средний по отчётам людей (${e.n})`); }
+  const mw = w.min_withdrawal;
+  if (mw && /^(USD|USDT|\$)$/.test(mw.currency)) { set('c_min', mw.amount); notes.push('минимум вывода: по данным сайта'); }
+  else if (mw) notes.push(`минимум вывода на сайте: ${usd(mw.amount)} ${mw.currency}, пересчитай в свою валюту`);
+  if (w.fee_percent != null) { set('c_fee', w.fee_percent); notes.push('комиссия: по данным сайта'); }
+  if (notes.length) $('#c_out').insertAdjacentHTML('beforebegin', `<div class="hint" style="margin:0 0 10px">Подставлено: ${notes.join('; ')}.</div>`);
   calcPaint();
 }
 function calcPaint() {
@@ -299,6 +310,36 @@ function calcPaint() {
   }
   out.innerHTML = rows.map(([a, b]) => `<div class="crow2"><span>${a}</span><b>${b}</b></div>`).join('') +
     '<div class="hint">Реальный доход часто меняется: проверь отзывы и пруфы выплат на странице проекта.</div>';
+}
+const usd = x => (Math.round(x * 100) / 100).toLocaleString('ru-RU');
+function siteHtml(p) {
+  const s = p.site; if (!s) return '';
+  const rows = [];
+  if (s.min_withdrawal) rows.push(['Минимум вывода', `${usd(s.min_withdrawal.amount)} ${esc(s.min_withdrawal.currency)}`]);
+  if (s.withdraw_methods && s.withdraw_methods.length) rows.push(['Способы вывода', s.withdraw_methods.map(esc).join(', ')]);
+  if (s.fee_percent != null) rows.push(['Комиссия вывода', s.fee_percent + '%']);
+  if (s.needs_investment != null) rows.push(['Вложение', s.needs_investment ? 'нужно' : 'не нужно']);
+  if (s.claimed_income) rows.push(['Обещает по доходу', esc(s.claimed_income)]);
+  const how = s.how ? `<p class="desc" style="margin:8px 0 0">${esc(s.how)}</p>` : '';
+  return `<div class="box"><div class="rrow"><span><b>Что заявляет проект</b></span></div>
+    ${rows.map(([a, b]) => `<div class="crow2"><span>${a}</span><b class="sm">${b}</b></div>`).join('')}${how}
+    <div class="hint">Бот прочитал сайт проекта. Это слова самого проекта, мы их не проверяли.</div></div>`;
+}
+function earnHtml(p) {
+  const e = p.earn || { n: 0 };
+  const head = e.median != null
+    ? `<div class="earn"><b>≈ ${usd(e.median)} $</b><span>в день, обычно от ${usd(e.low)} до ${usd(e.high)} $</span></div>
+       <div class="hint" style="margin-top:2px">По ${e.n} отчётам людей${e.with_proof ? `, из них с подтверждённым пруфом: ${e.with_proof}` : ''}.</div>`
+    : `<div class="hint" style="margin-top:0">Отчётов пока ${e.n}. Нужно минимум 3, чтобы показать средний заработок.</div>`;
+  return `<div class="box"><div class="rrow"><span><b>Сколько реально получают</b></span>
+    <button class="btn sm" data-act="earnsheet">${e.mine ? 'Изменить мой' : 'Мой результат'}</button></div>${head}</div>`;
+}
+function earnSheet() {
+  const m = (S.project.earn || {}).mine || {};
+  showSheet(`<h3>Мой результат</h3><p class="muted">Сколько ты реально получил от проекта. Один отчёт на проект, его можно изменить. Чем честнее цифры, тем полезнее для всех (+5 XP).</p>
+    <label class="f"><span>Сколько получил, в долларах (примерно)</span><input id="e_amount" type="number" inputmode="decimal" min="0" value="${m.amount || ''}" placeholder="Например, 7.5"></label>
+    <label class="f"><span>За сколько дней</span><input id="e_days" type="number" inputmode="numeric" min="1" max="365" value="${m.days || ''}" placeholder="Например, 10"></label>
+    <button class="btn main block" data-act="sendearn">Отправить</button>`);
 }
 function proofsHtml(p) {
   const th = S.proofs.map(r => `<button class="pthumb" data-act="zoom" data-id="${r.id}"><img loading="lazy" src="/api/proofs/${r.id}/img" alt="пруф"></button>`).join('');
@@ -524,6 +565,13 @@ const actions = {
   },
   proofsheet: () => proofSheet(),
   calc: () => calcSheet(),
+  earnsheet: () => earnSheet(),
+  sendearn: async () => {
+    const amount = parseFloat($('#e_amount').value), days = parseInt($('#e_days').value, 10);
+    if (!(amount > 0) || !(days >= 1)) throw new Error('Заполни сумму и количество дней');
+    const p = await api(`/projects/${S.pid}/earning`, { method: 'POST', body: { amount, days } });
+    S.project = p; syncItem(p); closeSheet(); paintProject(); toast('Спасибо! Отчёт сохранён');
+  },
   claimsheet: () => claimSheet(),
   cabinet: () => cabinetSheet(),
   buy: (el) => buy(el.dataset.kind, S.pid),

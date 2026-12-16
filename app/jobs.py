@@ -9,7 +9,7 @@ import os
 import shutil
 import time
 
-from . import config, db, risk, services
+from . import config, db, risk, services, siteinfo
 
 log = logging.getLogger("jobs")
 BACKUP_DIR = os.path.join(os.path.dirname(config.DB_PATH) or ".", "backups")
@@ -183,6 +183,7 @@ async def run_scheduler(bot) -> None:
         while True:
             try:
                 log.info("intel refreshed for %d projects", await risk.refresh_intel())
+                log.info("site analysis done for %d projects", await siteinfo.refresh())
             except Exception:
                 log.exception("intel failed")
             await asyncio.sleep(6 * 3600)

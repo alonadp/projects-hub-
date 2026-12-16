@@ -94,6 +94,11 @@ CREATE TABLE IF NOT EXISTS ref_rules(            -- твои реф-ссылки
   key TEXT PRIMARY KEY,                           -- rollercoin.com | t.me/username
   link TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS earnings(              -- сколько человек реально получил (в долларах)
+  project_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  amount REAL NOT NULL, days INTEGER NOT NULL, ts INTEGER NOT NULL,
+  PRIMARY KEY(project_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL, kind TEXT NOT NULL, project_id INTEGER,
@@ -111,7 +116,8 @@ MIGRATIONS = {
                  ("verify_requested", "INTEGER NOT NULL DEFAULT 0"),
                  ("ref_orig", "TEXT NOT NULL DEFAULT ''"),
                  ("domain_created", "INTEGER NOT NULL DEFAULT 0"), ("ssl_state", "INTEGER NOT NULL DEFAULT 0"),
-                 ("intel_ts", "INTEGER NOT NULL DEFAULT 0")],
+                 ("intel_ts", "INTEGER NOT NULL DEFAULT 0"), ("site_info", "TEXT NOT NULL DEFAULT ''"),
+                 ("site_ts", "INTEGER NOT NULL DEFAULT 0")],
 }
 
 _db: aiosqlite.Connection | None = None
