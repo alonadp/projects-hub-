@@ -179,20 +179,23 @@ function paintProject() {
   const seg = (n, c) => total ? `<i style="width:${n / total * 100}%;background:${c}"></i>` : '';
   const v = (k, emoji, label, n) => `<button class="${p.my_verdict === k ? 'on' : ''}" data-act="verdict" data-v="${k}">${emoji} ${label}<b>${n}</b></button>`;
   el.innerHTML = `
-    <div class="phead"><div class="ico big" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
-      <div><h2>${esc(p.name)}</h2><div class="sub">${esc(catName(p.category))}<i>·</i>${status}</div></div></div>
-    <div class="actions">
-      <button class="btn main" data-act="link" data-url="${esc(p.url)}">Открыть проект ↗</button>
-      ${p.tg_url ? `<button class="btn sq" data-act="link" data-url="${esc(p.tg_url)}" aria-label="Telegram">✈️</button>` : ''}
-      <button class="btn sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${p.my_fav ? '★' : '☆'}</button>
-    </div>
+    <section class="pf">
+      <div class="pf-top"><span>${esc(catName(p.category))}</span><span>${status}</span></div>
+      <h2>${esc(p.name)}</h2>
+      <p>${esc(p.short_desc)}</p>
+      <div class="pf-act">
+        <button class="pill" data-act="link" data-url="${esc(p.url)}">Открыть ↗</button>
+        ${p.tg_url ? `<button class="pill sq" data-act="link" data-url="${esc(p.tg_url)}" aria-label="Telegram">✈️</button>` : ''}
+        <button class="pill sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${p.my_fav ? '★' : '☆'}</button>
+      </div>
+    </section>
     <div class="stats">
       <div><span class="sc ${p.level}">${p.trust}</span><small>Доверие · ${lvl}</small></div>
       <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
       <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
     </div>
     ${p.flag ? '<div class="alert">⚠ Много жалоб на скам. Будь осторожен с вводом средств.</div>' : ''}
-    <p class="desc">${esc(p.description || p.short_desc)}</p>
+    ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
     <div class="box">
       <div class="rrow"><span>Нравится проект?</span><div class="votes">
         <button class="${p.my_vote === 1 ? 'on up' : ''}" data-act="vote" data-v="1">👍 ${p.up}</button>
