@@ -1,0 +1,114 @@
+import time
+
+from . import db
+
+BASE = """
+SELECT p.*,
+ (SELECT COUNT(*) FROM votes v WHERE v.project_id=p.id AND v.value=1)  AS up,
+ (SELECT COUNT(*) FROM votes v WHERE v.project_id=p.id AND v.value=-1) AS down,
+ (SELECT COUNT(*) FROM verdicts d WHERE d.project_id=p.id AND d.verdict='paid')   AS paid,
+ (SELECT COUNT(*) FROM verdicts d WHERE d.project_id=p.id AND d.verdict='unpaid') AS unpaid,
+ (SELECT COUNT(*) FROM verdicts d WHERE d.project_id=p.id AND d.verdict='scam')   AS scam,
+ (SELECT COUNT(*) FROM comments c WHERE c.project_id=p.id AND c.is_deleted=0) AS comments,
+ (SELECT COUNT(*) FROM favorites f WHERE f.project_id=p.id) AS favs,
+ (SELECT value FROM votes v WHERE v.project_id=p.id AND v.user_id=:uid) AS my_vote,
+ (SELECT verdict FROM verdicts d WHERE d.project_id=p.id AND d.user_id=:uid) AS my_verdict,
+ EXISTS(SELECT 1 FROM favorites f WHERE f.project_id=p.id AND f.user_id=:uid) AS my_fav,
+ (SELECT AVG(ok)*100.0 FROM checks k WHERE k.project_id=p.id AND k.ts>:since) AS uptime,
+ (SELECT COUNT(*) FROM checks k WHERE k.project_id=p.id AND k.ts>:since) AS checks_n
+FROM projects p
+"""
+
+
+def trust_score(up, down, paid, unpaid, scam, uptime, online):
+    """Индекс доверия 0..100: голоса 30% + выплаты 45% + аптайм 25%.
+    Сглаживание Лапласа — пока голосов мало, оценка держится около середины."""
+    vote = (up + 1) / (up + down + 2)
+    pay = (paid + 1) / (paid + unpaid + 2 * scam + 2)
+    upt = (uptime if uptime is not None else 90.0) / 100.0
+    score = round(100 * (0.30 * vote + 0.45 * pay + 0.25 * upt))
+    total = paid + unpaid + scam
+    flag = scam >= 3 and total > 0 and scam / total >= 0.4
+    if online == 0:
+        score = min(score, 45)
+    if flag:
+        score = min(score, 25)
+    level = "good" if score >= 70 else "mid" if score >= 45 else "bad"
+    return score, level, flag
+
+
+def enrich(r: dict, uid: int) -> dict:
+    # аптайм сглаживаем: одна случайная неудача не должна ронять оценку (вес «априорных» 5 проверок на 90%)
+    n = r["checks_n"] or 0
+    smooth = None if r["uptime"] is None else (r["uptime"] * n + 90.0 * 5) / (n + 5)
+    score, level, flag = trust_score(
+        r["up"], r["down"], r["paid"], r["unpaid"], r["scam"], smooth, r["online"]
+    )
+    return {
+        "id": r["id"], "name": r["name"], "category": r["category"],
+        "short_desc": r["short_desc"], "description": r["description"],
+        "url": r["url"], "tg_url": r["tg_url"], "status": r["status"],
+        "created_at": r["created_at"], "online": r["online"],
+        "latency": r["last_latency"], "last_check": r["last_check"],
+        "uptime": None if r["uptime"] is None else round(r["uptime"], 1),
+        "up": r["up"], "down": r["down"],
+        "paid": r["paid"], "unpaid": r["unpaid"], "scam": r["scam"],
+        "comments": r["comments"], "favs": r["favs"],
+        "my_vote": r["my_vote"] or 0, "my_verdict": r["my_verdict"], "my_fav": bool(r["my_fav"]),
+        "trust": score, "level": level, "flag": flag,
+        "mine": r["submitted_by"] == uid,
+    }
+
+
+def _since() -> int:
+    return int(time.time()) - 7 * 86400
+
+
+async def get_project(pid: int, uid: int) -> dict | None:
+    rows = await db.q(BASE + " WHERE p.id=:pid", {"uid": uid, "since": _since(), "pid": pid})
+    return enrich(rows[0], uid) if rows else None
+
+
+async def list_projects(uid: int, *, only_ids=None, cat=None, q=None, sort="trust") -> list[dict]:
+    rows = await db.q(BASE + " WHERE p.status='approved'", {"uid": uid, "since": _since()})
+    items = [enrich(r, uid) for r in rows]
+    if only_ids is not None:
+        items = [p for p in items if p["id"] in only_ids]
+    if cat and cat != "all":
+        items = [p for p in items if p["category"] == cat]
+    if q:
+        needle = q.casefold()
+        items = [p for p in items if needle in p["name"].casefold() or needle in p["short_desc"].casefold()]
+    keys = {
+        "trust": lambda p: (-p["trust"], -p["up"], p["id"]),
+        "new": lambda p: -p["created_at"],
+        "popular": lambda p: -(p["favs"] * 2 + p["up"]),
+        "discussed": lambda p: -p["comments"],
+    }
+    items.sort(key=keys.get(sort, keys["trust"]))
+    return items
+
+
+async def add_event(type_: str, project_id: int, user_id: int | None = None, text: str | None = None, ref: int | None = None):
+    await db.run(
+        "INSERT INTO events(type, project_id, user_id, text, ref, ts) VALUES(?,?,?,?,?,?)",
+        (type_, project_id, user_id, text, ref, int(time.time())),
+    )
+
+
+async def favorite_user_ids(project_id: int) -> list[int]:
+    rows = await db.q("SELECT user_id FROM favorites WHERE project_id=?", (project_id,))
+    return [r["user_id"] for r in rows]
+
+
+def normalize_url(u: str) -> str:
+    u = (u or "").strip()
+    if not u:
+        return ""
+    if u.startswith("@"):
+        return "https://t.me/" + u[1:]
+    if u.startswith(("t.me/", "telegram.me/")):
+        return "https://" + u
+    if not u.startswith(("http://", "https://")):
+        u = "https://" + u
+    return u
