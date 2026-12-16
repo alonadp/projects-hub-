@@ -9,15 +9,17 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     MenuButtonWebApp,
     Message,
+    PreCheckoutQuery,
     WebAppInfo,
 )
 
-from . import config, db, monitor, services
+from . import config, db, monitor, services, social
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -105,6 +107,10 @@ async def approve_project(pid: int) -> dict | None:
     await db.run("UPDATE projects SET status='approved', created_at=? WHERE id=?", (int(time.time()), pid))
     await services.add_event("project_added", pid, p["submitted_by"])
     asyncio.create_task(monitor.check_by_id(pid))
+    pro = await db.q("SELECT id FROM users WHERE pro_until>? AND is_banned=0", (int(time.time()),))
+    pro_ids = [r["id"] for r in pro if r["id"] != p["submitted_by"]]
+    if pro_ids:
+        asyncio.create_task(notify_users(pro_ids, f"🆕 PRO-алерт: в каталоге новый проект <b>{e(p['name'])}</b> · {CAT_NAMES.get(p['category'], '')}\n{e(p['short_desc'])}", pid))
     if p["submitted_by"]:
         await notify_users([p["submitted_by"]], f"✅ Твой проект <b>{e(p['name'])}</b> прошёл модерацию и уже в каталоге.", pid)
     return p
@@ -113,6 +119,7 @@ async def approve_project(pid: int) -> dict | None:
 # ───────────── хендлеры ─────────────
 @router.message(CommandStart())
 async def cmd_start(m: Message, command: CommandObject):
+    is_new = not await db.q1("SELECT 1 x FROM users WHERE id=?", (m.from_user.id,))
     await db.run(
         """INSERT INTO users(id, username, first_name, created_at) VALUES(?,?,?,?)
            ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name""",
@@ -121,11 +128,16 @@ async def cmd_start(m: Message, command: CommandObject):
     pid = None
     if command.args and command.args.startswith("p_") and command.args[2:].isdigit():
         pid = int(command.args[2:])
+    if is_new and command.args and command.args.startswith("r_") and command.args[2:].isdigit():
+        inviter = await social.register_ref(m.from_user.id, int(command.args[2:]))
+        if inviter:
+            await notify_users([inviter], f"🎉 По твоей ссылке пришёл новый участник. +{social.XP['ref']} XP.")
     await m.answer(
         "👋 Это каталог проверенных проектов для заработка.\n\n"
         "• рейтинг доверия: голоса, отзывы о выплатах и аптайм\n"
         "• обсуждения и комментарии под каждым проектом\n"
-        "• добавь в избранное — и я напишу, если проект упадёт или вернётся\n\n"
+        "• добавь в избранное — и я напишу, если проект упадёт или вернётся\n"
+        "• отзывы с пруфами, уровни и бейджи\n\n"
         "Жми кнопку ниже 👇",
         reply_markup=open_kb(pid),
     )
@@ -210,10 +222,265 @@ async def cmd_ban(m: Message, command: CommandObject):
     await m.answer("Пользователь заблокирован в приложении.")
 
 
+# ───────────── заявки владельцев, пруфы ─────────────
+def _who(u: dict | None) -> str:
+    return f'<a href="tg://user?id={u["id"]}">{e(u["first_name"] or u["id"])}</a>' if u else "—"
+
+
+async def notify_admins_claim(pid: int, uid: int, note: str) -> None:
+    if not bot:
+        return
+    p = await db.q1("SELECT name, url FROM projects WHERE id=?", (pid,))
+    u = await db.q1("SELECT id, first_name FROM users WHERE id=?", (uid,))
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"own:ap:{pid}:{uid}"),
+        InlineKeyboardButton(text="❌ Отказать", callback_data=f"own:rj:{pid}:{uid}"),
+    ]])
+    for admin in config.ADMIN_IDS:
+        try:
+            await bot.send_message(
+                admin, f"🔑 Заявка на владение: <b>{e(p['name'])}</b>\n🔗 {e(p['url'])}\nОт: {_who(u)}\n«{e(note) or 'без комментария'}»",
+                reply_markup=kb, disable_web_page_preview=True)
+        except Exception:
+            log.exception("claim notify")
+
+
+async def notify_admins_proof(rid: int) -> None:
+    if not bot:
+        return
+    import os
+    from .api import PROOF_DIR
+    r = await db.q1("SELECT * FROM proofs WHERE id=?", (rid,))
+    p = await db.q1("SELECT name FROM projects WHERE id=?", (r["project_id"],))
+    u = await db.q1("SELECT id, first_name FROM users WHERE id=?", (r["user_id"],))
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Принять", callback_data=f"prf:ap:{rid}"),
+        InlineKeyboardButton(text="❌ Отклонить", callback_data=f"prf:rj:{rid}"),
+    ]])
+    with open(os.path.join(PROOF_DIR, r["file"]), "rb") as f:
+        data = f.read()
+    for admin in config.ADMIN_IDS:
+        try:
+            await bot.send_photo(
+                admin, BufferedInputFile(data, filename=r["file"]),
+                caption=f"🧾 Пруф к <b>{e(p['name'])}</b> от {_who(u)}\n{e(r['note'])}", reply_markup=kb)
+        except Exception:
+            log.exception("proof notify")
+
+
+async def _finish(c: CallbackQuery, verdict: str) -> None:
+    try:
+        if c.message.photo:
+            await c.message.edit_caption(caption=f"{c.message.html_text}\n\n<b>{verdict}</b>", reply_markup=None)
+        else:
+            await c.message.edit_text(f"{c.message.html_text}\n\n<b>{verdict}</b>", reply_markup=None)
+    except TelegramBadRequest:
+        pass
+    await c.answer(verdict)
+
+
+@router.callback_query(F.data.startswith("own:"))
+async def cb_owner(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Нет доступа", show_alert=True)
+    _, action, pid, uid = c.data.split(":")
+    pid, uid = int(pid), int(uid)
+    p = await db.q1("SELECT name, owner_id FROM projects WHERE id=?", (pid,))
+    if action == "ap":
+        if p["owner_id"] and p["owner_id"] != uid:
+            return await c.answer("У проекта уже другой владелец", show_alert=True)
+        await db.run("UPDATE projects SET owner_id=? WHERE id=?", (uid, pid))
+        await db.run("UPDATE claims SET status='approved' WHERE project_id=? AND user_id=?", (pid, uid))
+        await notify_users([uid], f"🔑 Ты подтверждён как владелец <b>{e(p['name'])}</b>. Открой проект — там появился кабинет.", pid)
+        await _finish(c, "✅ Подтверждено")
+    else:
+        await db.run("UPDATE claims SET status='rejected' WHERE project_id=? AND user_id=?", (pid, uid))
+        await notify_users([uid], f"Заявку на владение <b>{e(p['name'])}</b> отклонили.")
+        await _finish(c, "❌ Отказано")
+
+
+@router.callback_query(F.data.startswith("prf:"))
+async def cb_proof(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Нет доступа", show_alert=True)
+    _, action, rid = c.data.split(":")
+    r = await db.q1("SELECT * FROM proofs WHERE id=?", (int(rid),))
+    if not r or r["status"] != "pending":
+        return await c.answer("Уже обработано", show_alert=True)
+    if action == "ap":
+        await db.run("UPDATE proofs SET status='approved' WHERE id=?", (r["id"],))
+        # пруф = подтверждение, что проект платит
+        await db.run(
+            """INSERT INTO verdicts(project_id, user_id, verdict, ts) VALUES(?,?, 'paid', ?)
+               ON CONFLICT(project_id, user_id) DO UPDATE SET verdict='paid', ts=excluded.ts""",
+            (r["project_id"], r["user_id"], int(time.time())))
+        await social.award(r["user_id"], f"proof:{r['id']}", social.XP["proof"])
+        await notify_users([r["user_id"]], f"🧾 Твой пруф принят! +{social.XP['proof']} XP, отзыв «платит» теперь весит больше.", r["project_id"])
+        await _finish(c, "✅ Принято")
+    else:
+        await db.run("UPDATE proofs SET status='rejected' WHERE id=?", (r["id"],))
+        await notify_users([r["user_id"]], "Твой пруф не приняли: на скрине должна быть видна выплата.")
+        await _finish(c, "❌ Отклонено")
+
+
+# ───────────── платежи Telegram Stars ─────────────
+DAYS = {"feature7": 7, "feature30": 30, "pro": 30}
+
+
+async def apply_purchase(uid: int, kind: str, pid: int | None, stars: int, charge_id: str) -> str:
+    now = int(time.time())
+    await db.run(
+        "INSERT INTO payments(user_id, kind, project_id, stars, charge_id, status, ts) VALUES(?,?,?,?,?, 'paid', ?)",
+        (uid, kind, pid, stars, charge_id, now))
+    if kind == "pro":
+        u = await db.q1("SELECT pro_until FROM users WHERE id=?", (uid,))
+        until = max(now, u["pro_until"]) + DAYS[kind] * 86400
+        await db.run("UPDATE users SET pro_until=? WHERE id=?", (until, uid))
+        return "⚡ PRO активирован на 30 дней: алерты о новых проектах и падениях, х3 лимит добавления."
+    p = await db.q1("SELECT name, featured_until FROM projects WHERE id=?", (pid,))
+    if kind.startswith("feature"):
+        until = max(now, p["featured_until"]) + DAYS[kind] * 86400
+        await db.run("UPDATE projects SET featured_until=? WHERE id=?", (until, pid))
+        return f"🚀 <b>{e(p['name'])}</b> теперь в блоке «Рекомендуем» на {DAYS[kind]} дн."
+    # verify
+    await db.run("UPDATE projects SET verify_requested=1 WHERE id=?", (pid,))
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Выдать значок", callback_data=f"ver:ap:{pid}"),
+        InlineKeyboardButton(text="↩️ Отказ + возврат ⭐", callback_data=f"ver:rj:{pid}"),
+    ]])
+    for admin in config.ADMIN_IDS:
+        try:
+            await bot.send_message(admin, f"🛡 Запрос значка «Проверено»: <b>{e(p['name'])}</b> (id {pid}), оплачено {stars}⭐. Проверь проект и реши.", reply_markup=kb)
+        except Exception:
+            pass
+    return f"🛡 Заявка на значок «Проверено» для <b>{e(p['name'])}</b> принята. Мы проверим проект и ответим. Если откажем, вернём звёзды."
+
+
+@router.pre_checkout_query()
+async def pre_checkout(q: PreCheckoutQuery):
+    kind = q.invoice_payload.split(":")[0]
+    await q.answer(ok=kind in config.PRICES, error_message=None if kind in config.PRICES else "Товар недоступен")
+
+
+@router.message(F.successful_payment)
+async def got_payment(m: Message):
+    sp = m.successful_payment
+    kind, _, raw = sp.invoice_payload.partition(":")
+    pid = int(raw) if raw.isdigit() and int(raw) else None
+    try:
+        text = await apply_purchase(m.from_user.id, kind, pid, sp.total_amount, sp.telegram_payment_charge_id)
+    except Exception:
+        log.exception("apply_purchase failed")
+        text = "Оплата прошла, но возникла ошибка. Напиши админу — всё исправим или вернём звёзды."
+    await m.answer(text, reply_markup=open_kb(pid, "Открыть проект") if pid else open_kb())
+    for admin in config.ADMIN_IDS:
+        try:
+            await bot.send_message(admin, f"💰 +{sp.total_amount}⭐ · {config.PRODUCT_NAMES.get(kind, kind)} · {_who({'id': m.from_user.id, 'first_name': m.from_user.first_name})}")
+        except Exception:
+            pass
+
+
+@router.callback_query(F.data.startswith("ver:"))
+async def cb_verify(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Нет доступа", show_alert=True)
+    _, action, raw = c.data.split(":")
+    pid = int(raw)
+    p = await db.q1("SELECT name, owner_id, verify_requested FROM projects WHERE id=?", (pid,))
+    if not p or not p["verify_requested"]:
+        return await c.answer("Запрос уже обработан", show_alert=True)
+    await db.run("UPDATE projects SET verify_requested=0 WHERE id=?", (pid,))
+    if action == "ap":
+        await db.run("UPDATE projects SET verified=1 WHERE id=?", (pid,))
+        if p["owner_id"]:
+            await notify_users([p["owner_id"]], f"🛡 <b>{e(p['name'])}</b> получил значок «Проверено командой».", pid)
+        return await _finish(c, "✅ Значок выдан")
+    pay = await db.q1("SELECT * FROM payments WHERE project_id=? AND kind='verify' AND status='paid' ORDER BY id DESC LIMIT 1", (pid,))
+    if pay:
+        try:
+            await bot.refund_star_payment(user_id=pay["user_id"], telegram_payment_charge_id=pay["charge_id"])
+            await db.run("UPDATE payments SET status='refunded' WHERE id=?", (pay["id"],))
+            await notify_users([pay["user_id"]], f"По проекту <b>{e(p['name'])}</b> значок не выдан. Звёзды ({pay['stars']}⭐) возвращены.")
+        except Exception:
+            log.exception("refund failed")
+            return await c.answer("Не удалось вернуть звёзды — верни вручную", show_alert=True)
+    await _finish(c, "↩️ Отказ, звёзды возвращены")
+
+
+# ───────────── админ-команды ─────────────
+@router.message(Command("feature"))
+async def cmd_feature(m: Message, command: CommandObject):
+    """/feature <id проекта> <дней> — выдать «Рекомендуем» вручную (0 — снять)"""
+    if not is_admin(m.from_user.id):
+        return
+    a = (command.args or "").split()
+    if len(a) != 2 or not all(x.isdigit() for x in a):
+        return await m.answer("Формат: <code>/feature 12 7</code> (id проекта, дней; 0 — снять)")
+    pid, days = int(a[0]), int(a[1])
+    until = int(time.time()) + days * 86400 if days else 0
+    await db.run("UPDATE projects SET featured_until=? WHERE id=?", (until, pid))
+    await m.answer("Готово.")
+
+
+@router.message(Command("verify"))
+async def cmd_verify(m: Message, command: CommandObject):
+    """/verify <id> — выдать/снять значок «Проверено»"""
+    if not is_admin(m.from_user.id) or not (command.args or "").strip().isdigit():
+        return
+    pid = int(command.args)
+    p = await db.q1("SELECT verified FROM projects WHERE id=?", (pid,))
+    if not p:
+        return await m.answer("Нет такого проекта")
+    await db.run("UPDATE projects SET verified=?, verify_requested=0 WHERE id=?", (0 if p["verified"] else 1, pid))
+    await m.answer("Значок снят." if p["verified"] else "Значок выдан.")
+
+
+@router.message(Command("pro"))
+async def cmd_pro(m: Message, command: CommandObject):
+    """/pro <user_id> <дней> — выдать PRO вручную"""
+    if not is_admin(m.from_user.id):
+        return
+    a = (command.args or "").split()
+    if len(a) != 2 or not all(x.isdigit() for x in a):
+        return await m.answer("Формат: <code>/pro 123456789 30</code>")
+    uid, days = int(a[0]), int(a[1])
+    await db.run("UPDATE users SET pro_until=? WHERE id=?", (int(time.time()) + days * 86400 if days else 0, uid))
+    await m.answer("Готово.")
+
+
+@router.message(Command("owner"))
+async def cmd_owner(m: Message, command: CommandObject):
+    """/owner <id проекта> <id пользователя> — назначить владельца (0 — снять)"""
+    if not is_admin(m.from_user.id):
+        return
+    a = (command.args or "").split()
+    if len(a) != 2 or not all(x.isdigit() for x in a):
+        return await m.answer("Формат: <code>/owner 12 123456789</code> (0 — снять владельца)")
+    await db.run("UPDATE projects SET owner_id=? WHERE id=?", (int(a[1]) or None, int(a[0])))
+    await m.answer("Готово.")
+
+
+@router.message(Command("sales"))
+async def cmd_sales(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    rows = await db.q("SELECT kind, COUNT(*) n, SUM(stars) s FROM payments WHERE status='paid' GROUP BY kind")
+    refunded = await db.q1("SELECT COALESCE(SUM(stars),0) s FROM payments WHERE status='refunded'")
+    if not rows:
+        return await m.answer("Продаж пока нет.")
+    lines = [f"{config.PRODUCT_NAMES.get(r['kind'], r['kind'])}: {r['n']} шт · {r['s']}⭐" for r in rows]
+    total = sum(r["s"] for r in rows)
+    await m.answer("💰 <b>Продажи</b>\n" + "\n".join(lines) + f"\n\nИтого: <b>{total}⭐</b> (возвраты: {refunded['s']}⭐)")
+
+
 async def run_bot() -> None:
     if not bot:
         log.warning("BOT_TOKEN не задан — бот не запущен")
         return
+    try:
+        config.BOT_USERNAME = (await bot.get_me()).username or ""
+    except Exception:
+        log.exception("get_me")
     try:
         if config.WEBAPP_URL:
             await bot.set_chat_menu_button(

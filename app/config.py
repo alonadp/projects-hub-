@@ -14,6 +14,21 @@ MONITOR_INTERVAL_MIN = int(os.getenv("MONITOR_INTERVAL_MIN", "10"))
 FAILS_TO_DOWN = int(os.getenv("FAILS_TO_DOWN", "3"))  # сколько проверок подряд должно упасть
 MAX_SUBMITS_PER_DAY = int(os.getenv("MAX_SUBMITS_PER_DAY", "3"))
 
+BOT_USERNAME = ""  # заполняется при старте бота
+# цены в Telegram Stars (можно менять в .env)
+PRICES = {
+    "feature7": int(os.getenv("PRICE_FEATURE_7", "300")),
+    "feature30": int(os.getenv("PRICE_FEATURE_30", "1000")),
+    "verify": int(os.getenv("PRICE_VERIFY", "500")),
+    "pro": int(os.getenv("PRICE_PRO_30", "100")),
+}
+PRODUCT_NAMES = {
+    "feature7": "Рекомендуем: 7 дней",
+    "feature30": "Рекомендуем: 30 дней",
+    "verify": "Значок «Проверено командой»",
+    "pro": "PRO на 30 дней",
+}
+
 CATEGORIES = [
     ("sms", "СМС и звонки", "📱"),
     ("traffic", "Трафик", "🚦"),

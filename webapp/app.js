@@ -16,7 +16,8 @@ const S = {
   tab: 'catalog', me: null, cats: [],
   cat: 'all', sort: 'trust', q: '',
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
-  pid: null, project: null, comments: null, replyTo: null, scroll: 0,
+  pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
+  featured: [], profile: null, proofImg: null,
 };
 
 /* ───────── утилиты ───────── */
@@ -95,10 +96,20 @@ const IC = {
   t_catalog: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
   t_rating: '<path d="M7 3h10v6a5 5 0 0 1-10 0V3z"/><path class="s" style="stroke-width:2" d="M7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3M12 14v4M8 21h8"/>',
 };
+IC.shield = '<path fill-rule="evenodd" d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5l8-3zm-1.2 13.2 5.4-5.4-1.4-1.4-4 4-1.8-1.8-1.4 1.4 3.2 3.2z"/>';
+IC.t_profile = '<circle cx="12" cy="8" r="4.6"/><path d="M3.5 21.5c.6-4.6 4-7.2 8.5-7.2s7.9 2.6 8.5 7.2z"/>';
+IC.camera = '<path fill-rule="evenodd" d="M8.5 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2l-1.3-2h-7zM12 9a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/>';
+IC.bolt = '<path d="M13.5 2 4 13.5h6.2L9.5 22 20 9.8h-6.4z"/>';
+IC.eye = '<path fill-rule="evenodd" d="M12 5C6.5 5 2.7 9 1.5 12c1.2 3 5 7 10.5 7s9.3-4 10.5-7C21.3 9 17.5 5 12 5zm0 3.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z"/>';
+IC.users = '<circle cx="9" cy="8" r="3.8"/><path d="M1.5 20c.5-3.8 3.4-6 7.5-6s7 2.2 7.5 6z"/><circle cx="17.5" cy="9" r="3"/><path d="M17.5 14c3 0 5 1.8 5.5 6h-5.2c-.2-2.4-1-4.3-2.6-5.4.6-.4 1.4-.6 2.3-.6z"/>';
+IC.copy = '<path d="M8 3h9a2 2 0 0 1 2 2v11h-2V5H8V3zm-3 4h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/>';
 IC.tg = IC.send; IC.check = IC.tasks; IC.spark = IC.other; IC.t_feed = IC.chat; IC.t_fav = IC.star;
 const ic = (n, sz = 18) => `<svg class="ic" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${IC[n] || ''}</svg>`;
 const catHtml = k => { const c = S.cats.find(x => x.key === k); return c ? `${ic(k, 14)}<span>${esc(c.name)}</span>` : esc(k); };
-const TABS = [['catalog', 'Каталог'], ['feed', 'Лента'], ['fav', 'Избранное'], ['rating', 'Рейтинг']];
+const TABS = [['catalog', 'Каталог'], ['feed', 'Лента'], ['fav', 'Избранное'], ['rating', 'Рейтинг'], ['profile', 'Профиль']];
+const vbadge = (p, sz = 15) => p.verified ? `<span class="vb" title="Проверено командой">${ic('shield', sz)}</span>` : '';
+const money = n => `${ic('star', 14)} ${n}`;
+const dateStr = ts => new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 
 /* ───────── карточки ───────── */
 function dotHtml(p) { return `<i class="dot ${p.online === 1 ? 'on' : p.online === 0 ? 'off' : ''}"></i>`; }
@@ -107,7 +118,7 @@ function card(p) {
   return `<article class="pcard" data-act="open" data-id="${p.id}">
     <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
     <div class="pmain">
-      <div class="ptitle"><b>${esc(p.name)}</b>${dotHtml(p)}${p.flag ? '<span class="tag warn">скам?</span>' : ''}</div>
+      <div class="ptitle"><b>${esc(p.name)}</b>${vbadge(p)}${dotHtml(p)}${p.flag ? '<span class="tag warn">скам?</span>' : ''}</div>
       <div class="pdesc">${esc(p.short_desc)}</div>
       <div class="pmeta"><span class="mc">${catHtml(p.category)}</span><i>·</i><span class="mc">${ic('up', 13)} ${p.up}</span><i>·</i><span class="mc">${ic('chat', 13)} ${p.comments}</span></div>
     </div>
@@ -142,7 +153,16 @@ function catalogView() {
   <div class="sorts">
     ${SORTS.map(([k, n]) => `<button class="${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
   </div>
+  <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>`;
+}
+function featHtml() {
+  if (!S.featured.length || S.cat !== 'all' || S.q.trim()) return '';
+  return `<div class="fhead"><b>Рекомендуем</b><span class="adtag">Реклама</span></div>
+    <div class="fscroll">${S.featured.map(p => `<article class="fcard" data-act="open" data-id="${p.id}">
+      <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
+      <div class="fb"><b>${esc(p.name)}${vbadge(p, 14)}</b><span>${esc(p.short_desc)}</span></div>
+      <div class="score ${p.level}">${p.trust}</div></article>`).join('')}</div>`;
 }
 function listHtml() {
   if (!S.items) return '<div class="empty">Загрузка…</div>';
@@ -185,8 +205,8 @@ function ratingView() {
       ? S.board.people.map((u, i) => `<div class="pcard" style="grid-template-columns:30px 44px 1fr auto;cursor:default">
           <div class="rank${i < 3 ? ' top' : ''}">${i + 1}</div>
           <div class="av" style="--c:${color(nameOf(u))};width:44px;height:44px">${esc(nameOf(u).charAt(0).toUpperCase())}</div>
-          <div><b>${esc(nameOf(u))}${u.is_me ? ' (ты)' : ''}</b><div class="muted" style="font-size:12.5px">${ic('chat', 12)} ${u.comments} · ${ic('heart', 12)} ${u.likes}</div></div>
-          <b style="color:var(--teal)">${u.karma}</b></div>`).join('')
+          <div><b>${esc(nameOf(u))}${u.is_me ? ' (ты)' : ''}</b>${u.pro ? '<i class="adm">PRO</i>' : ''}<div class="muted" style="font-size:12.5px">${esc(u.title)} · ${ic('chat', 12)} ${u.comments} · ${ic('heart', 12)} ${u.likes}</div></div>
+          <b style="color:var(--accent)">${u.karma}<small class="xpu">XP</small></b></div>`).join('')
       : '<div class="empty">Пиши комментарии и получай лайки — попадёшь в топ.</div>';
   }
   return `<div class="title">Рейтинг</div>${seg}${body}`;
@@ -209,10 +229,10 @@ function paintProject() {
   el.innerHTML = `
     <section class="pf">
       <div class="pf-top"><span>${catHtml(p.category)}</span><span>${status}</span></div>
-      <h2>${esc(p.name)}</h2>
+      <h2>${esc(p.name)}${vbadge(p, 26)}</h2>${p.featured ? '<span class="adtag dark">Реклама</span>' : ''}
       <p>${esc(p.short_desc)}</p>
       <div class="pf-act">
-        <button class="pill" data-act="link" data-url="${esc(p.url)}">Открыть ${ic('out', 18)}</button>
+        <button class="pill" data-act="link" data-hit="1" data-url="${esc(p.url)}">Открыть ${ic('out', 18)}</button>
         ${p.tg_url ? `<button class="pill sq" data-act="link" data-url="${esc(p.tg_url)}" aria-label="Telegram">${ic('tg', 20)}</button>` : ''}
         <button class="pill sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${ic(p.my_fav ? 'star' : 'staro', 20)}</button>
       </div>
@@ -232,12 +252,26 @@ function paintProject() {
         <div class="verd">${v('paid', ic('paid', 24), 'Платит', p.paid)}${v('unpaid', ic('wait', 24), 'Не платит', p.unpaid)}${v('scam', ic('flag', 24), 'Скам', p.scam)}</div>
         <div class="bar">${seg(p.paid, 'var(--good)')}${seg(p.unpaid, 'var(--mid)')}${seg(p.scam, 'var(--bad)')}</div></div>
       <div class="hint">Голосуй, только если пробовал сам. Повторное нажатие снимает голос.</div>
-    </div>`;
+    </div>
+    ${proofsHtml(p)}
+    ${ownerHtml(p)}`;
+}
+function proofsHtml(p) {
+  const th = S.proofs.map(r => `<button class="pthumb" data-act="zoom" data-id="${r.id}"><img loading="lazy" src="/api/proofs/${r.id}/img" alt="пруф"></button>`).join('');
+  return `<div class="box"><div class="rrow"><span>${ic('camera', 18)} Пруфы выплат${p.proofs ? ` · ${p.proofs}` : ''}</span>
+      <button class="btn sm" data-act="proofsheet">${ic('plus', 14)} Добавить</button></div>
+    ${th ? `<div class="pthumbs">${th}</div>` : ''}
+    <div class="hint">Скрин выплаты, который приняла модерация, усиливает отзыв «платит» и даёт +15 XP.</div></div>`;
+}
+function ownerHtml(p) {
+  if (p.is_owner || (S.me && S.me.is_admin)) return `<button class="btn main block" data-act="cabinet" style="margin-bottom:6px">Кабинет ${p.is_owner ? 'владельца' : '(админ)'}</button>`;
+  if (!p.has_owner) return `<button class="ownlink" data-act="claimsheet">Это ваш проект? Подтвердить владение</button>`;
+  return '';
 }
 function commentHtml(c, isReply) {
   const n = nameOf(c);
   return `<div class="cm ${isReply ? 'reply' : ''}"><div class="av" style="--c:${color(n)}">${esc(n.charAt(0).toUpperCase())}</div>
-    <div class="cb"><div class="ch"><b>${esc(n)}</b>${c.is_admin_author ? '<i class="adm">админ</i>' : ''}<span>${ago(c.created_at)}</span></div>
+    <div class="cb"><div class="ch"><b>${esc(n)}</b>${c.is_team ? '<i class="adm team">команда</i>' : ''}${c.is_admin_author ? '<i class="adm">админ</i>' : ''}${c.pro ? '<i class="adm pro">PRO</i>' : ''}<em class="lv">${esc(c.title)}</em><span>${ago(c.created_at)}</span></div>
       <div class="ct">${esc(c.text)}</div>
       <div class="ca"><button class="${c.liked ? 'on' : ''}" data-act="like" data-id="${c.id}">${ic('heart', 14)} ${c.likes || ''}</button>
         <button data-act="reply" data-id="${c.id}">Ответить</button>
@@ -266,14 +300,15 @@ function paintComposer() {
 
 async function openProject(id) {
   S.scroll = window.scrollY;
-  S.pid = id; S.replyTo = null; S.comments = null;
+  S.pid = id; S.replyTo = null; S.comments = null; S.proofs = [];
   S.project = (S.items || []).concat(S.fav || []).find(p => p.id === id) || null;
   render();
   window.scrollTo(0, 0);
   try {
-    const [p, c] = await Promise.all([api('/projects/' + id), api(`/projects/${id}/comments`)]);
+    const [p, c, pr] = await Promise.all([api('/projects/' + id), api(`/projects/${id}/comments`), api(`/projects/${id}/proofs`)]);
     if (S.pid !== id) return;
-    S.project = p; S.comments = c.items; syncItem(p);
+    S.project = p; S.comments = c.items; S.proofs = pr.items; syncItem(p);
+    api(`/projects/${id}/hit`, { method: 'POST', body: { kind: 'view' } }).catch(() => {});
     paintProject(); paintComments();
   } catch (e) { toast(e.message); closeProject(); }
 }
@@ -284,18 +319,20 @@ function closeProject() {
 }
 
 /* ───────── шторка «Добавить проект» ───────── */
-function openSheet() {
+function showSheet(inner) {
   const sh = $('#sheet'); sh.hidden = false;
-  sh.innerHTML = `<div class="sheet-bg" data-act="closesheet"></div><div class="sheet-box">
-    <h3>Добавить проект</h3>
+  sh.innerHTML = `<div class="sheet-bg" data-act="closesheet"></div><div class="sheet-box">${inner}</div>`;
+  if (tg) tg.BackButton.show();
+}
+function openSheet() {
+  showSheet(`<h3>Добавить проект</h3>
     <label class="f"><span>Название</span><input id="f_name" maxlength="40" placeholder="Например, Rollercoin"></label>
     <label class="f"><span>Категория</span><select id="f_cat">${S.cats.map(c => `<option value="${c.key}">${esc(c.name)}</option>`).join('')}</select></label>
     <label class="f"><span>Ссылка на проект</span><input id="f_url" inputmode="url" placeholder="https://…"></label>
     <label class="f"><span>Telegram (необязательно)</span><input id="f_tg" placeholder="@username или t.me/…"></label>
     <label class="f"><span>Коротко, в чём суть (до 120 символов)</span><input id="f_short" maxlength="120"></label>
     <label class="f"><span>Подробнее: как зарабатывать, вывод, условия</span><textarea id="f_desc" maxlength="1500"></textarea></label>
-    <button class="btn main block" data-act="submit">Отправить на модерацию</button></div>`;
-  if (tg) tg.BackButton.show();
+    <button class="btn main block" data-act="submit">Отправить на модерацию</button>`);
 }
 function closeSheet() { const sh = $('#sheet'); sh.hidden = true; sh.innerHTML = ''; syncBack(); }
 async function submitProject() {
@@ -306,6 +343,97 @@ async function submitProject() {
   closeSheet();
   toast(r.status === 'approved' ? 'Проект добавлен' : 'Отправлено на модерацию');
   if (r.status === 'approved') { S.items = (await api('/projects')).items; render(); }
+}
+
+/* ───────── пруфы, владелец, кабинет, оплата ───────── */
+function fileToDataUrl(file, max = 1000) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => rej(new Error('Не удалось открыть картинку'));
+    img.src = url;
+  });
+}
+function proofSheet() {
+  S.proofImg = null;
+  showSheet(`<h3>Пруф выплаты</h3><p class="muted">Скрин из кошелька или истории вывода. Закрой личные данные. Модератор проверит, и отзыв «платит» станет весомее.</p>
+    <label class="filebox" id="fb">${ic('camera', 28)}<span>Выбрать скриншот</span><input id="f_file" type="file" accept="image/*" hidden></label>
+    <label class="f"><span>Комментарий (необязательно)</span><input id="f_note" maxlength="200" placeholder="Например, вывод 5$ за 2 дня"></label>
+    <button class="btn main block" data-act="sendproof">Отправить на проверку</button>`);
+}
+function claimSheet() {
+  showSheet(`<h3>Владение проектом</h3><p class="muted">Напиши, как тебя найти: свой аккаунт в Telegram-канале проекта, почту на сайте или другое подтверждение. Админ проверит заявку.</p>
+    <label class="f"><span>Подтверждение</span><textarea id="f_claim" maxlength="300"></textarea></label>
+    <button class="btn main block" data-act="sendclaim">Отправить заявку</button>`);
+}
+async function cabinetSheet() {
+  const c = await api(`/projects/${S.pid}/cabinet`), pr = c.prices;
+  const mx = Math.max(1, ...c.series.map(d => d.views));
+  const bars = c.series.map(d => `<div class="bcol"><i style="height:${Math.max(4, d.views / mx * 100)}%"></i><small>${d.day.slice(8)}</small></div>`).join('');
+  const featured = c.featured_until > Date.now() / 1000;
+  const verify = c.verified ? `<div class="okline">${ic('shield', 18)} Значок «Проверено» выдан</div>`
+    : c.verify_requested ? '<div class="muted">Заявка на значок на проверке</div>'
+    : `<button class="btn block" data-act="buy" data-kind="verify">${ic('shield', 18)} Значок «Проверено» · ${money(pr.verify)}</button>`;
+  showSheet(`<h3>Кабинет</h3><div class="muted" style="margin:-8px 0 12px">${esc(c.project.name)}</div>
+    <div class="kgrid"><div><b>${c.views}</b><small>${ic('eye', 12)} просмотров</small></div><div><b>${c.clicks}</b><small>${ic('out', 12)} переходов</small></div>
+      <div><b>${c.project.favs}</b><small>${ic('star', 12)} в избранном</small></div><div><b>${c.project.up}</b><small>${ic('up', 12)} голосов</small></div></div>
+    <div class="bars">${bars}</div><div class="muted" style="font-size:12px;margin-bottom:14px">Просмотры за 7 дней (уникальные люди)</div>
+    <div class="rrow"><span>${ic('bolt', 18)} Рекомендуем в каталоге</span></div>
+    <div class="muted" style="margin:6px 0 10px">${featured ? 'Работает до ' + dateStr(c.featured_until) + '. Покупка продлит срок.' : 'Твой проект появится в блоке над каталогом с пометкой «Реклама».'}</div>
+    <div class="two"><button class="btn" data-act="buy" data-kind="feature7">7 дней · ${money(pr.feature7)}</button>
+      <button class="btn" data-act="buy" data-kind="feature30">30 дней · ${money(pr.feature30)}</button></div>
+    <div style="margin-top:12px">${verify}</div>`);
+}
+async function buy(kind, pid) {
+  const r = await api('/pay', { method: 'POST', body: { kind, project_id: pid || null } });
+  const done = async st => {
+    if (st === 'paid') {
+      toast('Оплачено, применяю…'); closeSheet();
+      setTimeout(async () => {
+        try {
+          S.profile = await api('/profile');
+          if (S.pid) { S.project = await api('/projects/' + S.pid); syncItem(S.project); paintProject(); }
+          else render();
+        } catch (e) {}
+      }, 1800);
+    } else if (st === 'failed') toast('Оплата не прошла');
+  };
+  if (tg && tg.openInvoice) tg.openInvoice(r.link, done); else openLink(r.link);
+}
+function profileView() {
+  const P = S.profile;
+  if (!P) return '<div class="title">Профиль</div><div class="empty">Загрузка…</div>';
+  const pct = P.next ? Math.round((P.xp - P.base) / (P.next - P.base) * 100) : 100;
+  const nextTitle = (P.levels.find(l => l.xp === P.next) || {}).title;
+  const link = S.me_bot ? `https://t.me/${S.me_bot}?start=r_${S.me.id}` : '';
+  const name = nameOf(S.me);
+  return `<div class="title">Профиль</div>
+  <section class="me">
+    <div class="av big" style="--c:${color(name)}">${esc(name.charAt(0).toUpperCase())}</div>
+    <div class="mi"><b>${esc(name)}</b>${P.pro ? '<i class="adm pro">PRO</i>' : ''}<div class="lvname">${esc(P.title)} · ур. ${P.level}</div></div>
+  </section>
+  <div class="xpbar"><i style="width:${pct}%"></i></div>
+  <div class="xptxt">${P.xp} XP${P.next ? ` · до «${esc(nextTitle)}» ${P.next - P.xp}` : ' · максимальный уровень'}</div>
+  <div class="pstats"><div><b>${P.votes}</b><small>голосов</small></div><div><b>${P.verdicts}</b><small>отзывов</small></div>
+    <div><b>${P.comments}</b><small>комментов</small></div><div><b>${P.proofs}</b><small>пруфов</small></div></div>
+  ${P.badges.length ? `<div class="bdgs">${P.badges.map(b => `<span class="bdg">${esc(b.name)}</span>`).join('')}</div>` : '<div class="muted" style="margin:10px 2px">Бейджи появятся за отзывы, пруфы и комментарии.</div>'}
+  <section class="card2 ${P.pro ? 'on' : ''}"><div class="c2h">${ic('bolt', 20)}<b>PRO</b>${P.pro ? `<span>до ${dateStr(P.pro_until)}</span>` : ''}</div>
+    <ul><li>Алерт, когда в каталоге появляется новый проект</li><li>Алерт, если упал проект, за который ты голосовал</li><li>Добавляй проекты в 3 раза чаще</li><li>Значок PRO в комментариях</li></ul>
+    <button class="btn main block" data-act="buy" data-kind="pro">${P.pro ? 'Продлить на 30 дней' : 'Подключить на 30 дней'} · ${money(P.prices.pro)}</button></section>
+  ${link ? `<section class="card2"><div class="c2h">${ic('users', 20)}<b>Пригласи друзей</b><span>${P.refs} приглашено</span></div>
+    <p class="muted" style="margin:0 0 10px">+${P.xp_rules.ref} XP за каждого, кто зайдёт по твоей ссылке.</p>
+    <div class="reflink">${esc(link)}</div>
+    <div class="two"><button class="btn main" data-act="share">${ic('send', 16)} Поделиться</button><button class="btn" data-act="copy">${ic('copy', 16)} Копировать</button></div></section>` : ''}
+  ${P.my_projects.length ? `<h3 class="ctitle" style="margin-top:20px">Мои проекты</h3>${P.my_projects.map(card).join('')}` : ''}
+  <section class="card2"><div class="c2h"><b>Как получать XP</b></div>
+    <ul><li>Голос за проект: +${P.xp_rules.vote}</li><li>Отзыв «платит / не платит / скам»: +${P.xp_rules.verdict}</li><li>Комментарий: +${P.xp_rules.comment} (до 5 в сутки)</li>
+      <li>Лайк на твой комментарий: +${P.xp_rules.like}</li><li>Принятый пруф выплаты: +${P.xp_rules.proof}</li><li>Друг по твоей ссылке: +${P.xp_rules.ref}</li></ul>
+    <div class="muted" style="font-size:12.5px">Уровни: ${P.levels.map(l => `${esc(l.title)} ${l.xp}`).join(' · ')}</div></section>`;
 }
 
 /* ───────── роутинг и рендер ───────── */
@@ -320,15 +448,16 @@ function render() {
   } else {
     $('#tabs').innerHTML = TABS.map(([k, n]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-key="${k}">
       ${ic('t_' + k, 24)}${n}</button>`).join('');
-    view.innerHTML = { catalog: catalogView, feed: feedView, fav: favView, rating: ratingView }[S.tab]();
+    view.innerHTML = { catalog: catalogView, feed: feedView, fav: favView, rating: ratingView, profile: profileView }[S.tab]();
   }
   syncBack();
 }
 async function loadTab(tab) {
-  if (tab === 'catalog') S.items = (await api('/projects')).items;
+  if (tab === 'catalog') { const r = await api('/projects'); S.items = r.items; S.featured = r.featured || []; }
   if (tab === 'fav') S.fav = (await api('/favorites')).items;
   if (tab === 'feed') S.feed = (await api('/feed')).items;
   if (tab === 'rating') S.board = await api('/leaderboard');
+  if (tab === 'profile') S.profile = await api('/profile');
 }
 
 /* ───────── действия ───────── */
@@ -345,7 +474,32 @@ const actions = {
   addproject: () => openSheet(),
   closesheet: () => closeSheet(),
   submit: () => submitProject(),
-  link: (el) => openLink(el.dataset.url),
+  link(el) {
+    if (el.dataset.hit && S.pid) api(`/projects/${S.pid}/hit`, { method: 'POST', body: { kind: 'click' } }).catch(() => {});
+    openLink(el.dataset.url);
+  },
+  proofsheet: () => proofSheet(),
+  claimsheet: () => claimSheet(),
+  cabinet: () => cabinetSheet(),
+  buy: (el) => buy(el.dataset.kind, S.pid),
+  zoom(el) { showSheet(`<img class="zoomimg" src="/api/proofs/${el.dataset.id}/img" alt="пруф">`); },
+  async sendproof() {
+    if (!S.proofImg) return toast('Выбери скриншот');
+    await api(`/projects/${S.pid}/proofs`, { method: 'POST', body: { image: S.proofImg, note: $('#f_note').value.trim() } });
+    closeSheet(); toast('Отправлено на проверку');
+  },
+  async sendclaim() {
+    await api(`/projects/${S.pid}/claim`, { method: 'POST', body: { note: $('#f_claim').value.trim() } });
+    closeSheet(); toast('Заявка отправлена');
+  },
+  share() {
+    const link = `https://t.me/${S.me_bot}?start=r_${S.me.id}`;
+    openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Каталог проверенных проектов для заработка: голоса, отзывы, пруфы выплат')}`);
+  },
+  async copy() {
+    const link = `https://t.me/${S.me_bot}?start=r_${S.me.id}`;
+    try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована'); } catch (e) { toast(link); }
+  },
   async vote(el) {
     const v = +el.dataset.v; hap();
     S.project = await api(`/projects/${S.pid}/vote`, { method: 'POST', body: { value: S.project.my_vote === v ? 0 : v } });
@@ -397,8 +551,15 @@ document.addEventListener('click', async ev => {
   if (!el || !actions[el.dataset.act]) return;
   try { await actions[el.dataset.act](el); } catch (e) { toast(e.message); }
 });
+document.addEventListener('change', async ev => {
+  if (ev.target.id !== 'f_file' || !ev.target.files[0]) return;
+  try {
+    S.proofImg = await fileToDataUrl(ev.target.files[0]);
+    $('#fb').innerHTML = `<img src="${S.proofImg}" alt="">`;
+  } catch (e) { toast(e.message); }
+});
 document.addEventListener('input', ev => {
-  if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); }
+  if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); const f = $('#feat'); if (f) f.innerHTML = featHtml(); }
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.id === 'ci') { ev.preventDefault(); actions.send().catch(e => toast(e.message)); }
@@ -409,15 +570,17 @@ if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); els
 (async function boot() {
   try {
     const me = await api('/me');
-    S.me = me.user; S.cats = me.categories;
+    S.me = me.user; S.cats = me.categories; S.me_bot = me.bot;
   } catch (e) {
     $('#tabs').hidden = true;
     $('#view').innerHTML = `<div class="empty" style="padding-top:30vh">${esc(e.message)}</div>`;
     return;
   }
   render();
-  try { S.items = (await api('/projects')).items; } catch (e) { toast(e.message); }
+  try { const r = await api('/projects'); S.items = r.items; S.featured = r.featured || []; } catch (e) { toast(e.message); }
   if (S.pid == null) render();
+  const sp0 = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || params.get('ref') || '';
+  if (/^r_\d+$/.test(sp0)) api('/ref', { method: 'POST', body: { code: sp0 } }).catch(() => {});
   const sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
   const deep = params.get('p') || (/^p_\d+$/.test(sp) ? sp.slice(2) : '');
   if (/^\d+$/.test(deep)) openProject(+deep);

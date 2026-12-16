@@ -68,7 +68,44 @@ CREATE TABLE IF NOT EXISTS events(
   text TEXT, ref INTEGER, ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+
+CREATE TABLE IF NOT EXISTS xp_log(
+  user_id INTEGER NOT NULL, key TEXT NOT NULL, amount INTEGER NOT NULL, ts INTEGER NOT NULL,
+  PRIMARY KEY(user_id, key)
+);
+CREATE TABLE IF NOT EXISTS hits(                 -- уникальные просмотры/клики за день
+  project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
+  PRIMARY KEY(project_id, user_id, day, kind)
+);
+CREATE TABLE IF NOT EXISTS proofs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  file TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',        -- pending | approved | rejected
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_proofs ON proofs(project_id, status);
+CREATE TABLE IF NOT EXISTS claims(
+  project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending', ts INTEGER NOT NULL,
+  PRIMARY KEY(project_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS payments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL, kind TEXT NOT NULL, project_id INTEGER,
+  stars INTEGER NOT NULL, charge_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'paid',           -- paid | refunded
+  ts INTEGER NOT NULL
+);
 """
+
+MIGRATIONS = {
+    "users": [("xp", "INTEGER NOT NULL DEFAULT 0"), ("pro_until", "INTEGER NOT NULL DEFAULT 0"),
+              ("ref_by", "INTEGER"), ("refs", "INTEGER NOT NULL DEFAULT 0")],
+    "projects": [("owner_id", "INTEGER"), ("verified", "INTEGER NOT NULL DEFAULT 0"),
+                 ("featured_until", "INTEGER NOT NULL DEFAULT 0"),
+                 ("verify_requested", "INTEGER NOT NULL DEFAULT 0")],
+}
 
 _db: aiosqlite.Connection | None = None
 
@@ -83,6 +120,11 @@ async def init() -> None:
     await _db.execute("PRAGMA journal_mode=WAL")
     await _db.execute("PRAGMA foreign_keys=ON")
     await _db.executescript(SCHEMA)
+    for table, cols in MIGRATIONS.items():
+        have = {r["name"] for r in await q(f"PRAGMA table_info({table})")}
+        for name, decl in cols:
+            if name not in have:
+                await _db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
     await _db.commit()
 
 
@@ -100,6 +142,13 @@ async def q(sql: str, params=()) -> list[dict]:
 async def q1(sql: str, params=()) -> dict | None:
     rows = await q(sql, params)
     return rows[0] if rows else None
+
+
+async def run_rc(sql: str, params=()) -> int:
+    """Выполнить и вернуть число затронутых строк."""
+    cur = await _db.execute(sql, params)
+    await _db.commit()
+    return cur.rowcount
 
 
 async def run(sql: str, params=()) -> int:

@@ -14,16 +14,18 @@ SELECT p.*,
  (SELECT value FROM votes v WHERE v.project_id=p.id AND v.user_id=:uid) AS my_vote,
  (SELECT verdict FROM verdicts d WHERE d.project_id=p.id AND d.user_id=:uid) AS my_verdict,
  EXISTS(SELECT 1 FROM favorites f WHERE f.project_id=p.id AND f.user_id=:uid) AS my_fav,
+ (SELECT COUNT(*) FROM proofs r WHERE r.project_id=p.id AND r.status='approved') AS proofs,
  (SELECT AVG(ok)*100.0 FROM checks k WHERE k.project_id=p.id AND k.ts>:since) AS uptime,
  (SELECT COUNT(*) FROM checks k WHERE k.project_id=p.id AND k.ts>:since) AS checks_n
 FROM projects p
 """
 
 
-def trust_score(up, down, paid, unpaid, scam, uptime, online):
+def trust_score(up, down, paid, unpaid, scam, uptime, online, proofs=0):
     """Индекс доверия 0..100: голоса 30% + выплаты 45% + аптайм 25%.
     Сглаживание Лапласа — пока голосов мало, оценка держится около середины."""
     vote = (up + 1) / (up + down + 2)
+    paid = paid + proofs  # подтверждённый пруфом отзыв «платит» весит вдвое
     pay = (paid + 1) / (paid + unpaid + 2 * scam + 2)
     upt = (uptime if uptime is not None else 90.0) / 100.0
     score = round(100 * (0.30 * vote + 0.45 * pay + 0.25 * upt))
@@ -42,8 +44,9 @@ def enrich(r: dict, uid: int) -> dict:
     n = r["checks_n"] or 0
     smooth = None if r["uptime"] is None else (r["uptime"] * n + 90.0 * 5) / (n + 5)
     score, level, flag = trust_score(
-        r["up"], r["down"], r["paid"], r["unpaid"], r["scam"], smooth, r["online"]
+        r["up"], r["down"], r["paid"], r["unpaid"], r["scam"], smooth, r["online"], r["proofs"]
     )
+    now = int(time.time())
     return {
         "id": r["id"], "name": r["name"], "category": r["category"],
         "short_desc": r["short_desc"], "description": r["description"],
@@ -57,6 +60,9 @@ def enrich(r: dict, uid: int) -> dict:
         "my_vote": r["my_vote"] or 0, "my_verdict": r["my_verdict"], "my_fav": bool(r["my_fav"]),
         "trust": score, "level": level, "flag": flag,
         "mine": r["submitted_by"] == uid,
+        "verified": bool(r["verified"]), "proofs": r["proofs"],
+        "featured": r["featured_until"] > now, "featured_until": r["featured_until"],
+        "has_owner": bool(r["owner_id"]), "is_owner": bool(r["owner_id"]) and r["owner_id"] == uid,
     }
 
 
@@ -98,6 +104,20 @@ async def add_event(type_: str, project_id: int, user_id: int | None = None, tex
 
 async def favorite_user_ids(project_id: int) -> list[int]:
     rows = await db.q("SELECT user_id FROM favorites WHERE project_id=?", (project_id,))
+    return [r["user_id"] for r in rows]
+
+
+async def alert_user_ids(project_id: int) -> list[int]:
+    """Кому слать алерт о падении/возврате: избранное + PRO-пользователи, которые голосовали за проект."""
+    now = int(time.time())
+    rows = await db.q(
+        """SELECT user_id FROM favorites WHERE project_id=:p
+           UNION
+           SELECT u.id FROM users u WHERE u.pro_until>:now AND (
+             EXISTS(SELECT 1 FROM votes v WHERE v.user_id=u.id AND v.project_id=:p) OR
+             EXISTS(SELECT 1 FROM verdicts d WHERE d.user_id=u.id AND d.project_id=:p))""",
+        {"p": project_id, "now": now},
+    )
     return [r["user_id"] for r in rows]
 
 

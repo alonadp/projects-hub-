@@ -1,12 +1,17 @@
 import asyncio
+import base64
+import os
 import time
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import config, db, services
+from . import config, db, services, social
 from .auth import current_user
-from .bot import notify_admins_new_project, approve_project
+from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
+                  notify_admins_proof, notify_users)
 
 router = APIRouter(prefix="/api")
 
@@ -33,6 +38,28 @@ class FavIn(BaseModel):
     on: bool
 
 
+class HitIn(BaseModel):
+    kind: str  # view | click
+
+
+class ClaimIn(BaseModel):
+    note: str = Field(default="", max_length=300)
+
+
+class ProofIn(BaseModel):
+    image: str = Field(min_length=100, max_length=3_000_000)  # dataURL (jpeg/png)
+    note: str = Field(default="", max_length=200)
+
+
+class PayIn(BaseModel):
+    kind: str
+    project_id: int | None = None
+
+
+class RefIn(BaseModel):
+    code: str = Field(max_length=20)
+
+
 class CommentIn(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
     parent_id: int | None = None
@@ -48,8 +75,10 @@ async def _approved_project(pid: int) -> dict:
 # ───────────── общее ─────────────
 @router.get("/me")
 async def me(user=Depends(current_user)):
+    row = await db.q1("SELECT xp, pro_until FROM users WHERE id=?", (user["id"],))
     return {
-        "user": user,
+        "user": {**user, "pro": row["pro_until"] > time.time(), **social.level_info(row["xp"])},
+        "bot": config.BOT_USERNAME,
         "categories": [{"key": k, "name": n, "emoji": em} for k, n, em in config.CATEGORIES],
     }
 
@@ -57,7 +86,10 @@ async def me(user=Depends(current_user)):
 @router.get("/projects")
 async def projects(cat: str = "all", q: str = "", sort: str = "trust", user=Depends(current_user)):
     items = await services.list_projects(user["id"], cat=cat, q=q.strip()[:60], sort=sort)
-    return {"items": items, "total": len(items)}
+    allp = items if (cat == "all" and not q.strip()) else await services.list_projects(user["id"])
+    featured = [p for p in allp if p["featured"]]
+    featured.sort(key=lambda p: -p["featured_until"])
+    return {"items": items, "total": len(items), "featured": featured[:10]}
 
 
 @router.get("/projects/{pid}")
@@ -81,8 +113,10 @@ async def submit(body: SubmitIn, user=Depends(current_user)):
     if not user["is_admin"]:
         since = int(time.time()) - 86400
         row = await db.q1("SELECT COUNT(*) n FROM projects WHERE submitted_by=? AND created_at>?", (user["id"], since))
-        if row["n"] >= config.MAX_SUBMITS_PER_DAY:
-            raise HTTPException(429, f"Не больше {config.MAX_SUBMITS_PER_DAY} проектов в сутки")
+        pro = await db.q1("SELECT pro_until FROM users WHERE id=?", (user["id"],))
+        limit = config.MAX_SUBMITS_PER_DAY * (3 if pro["pro_until"] > time.time() else 1)
+        if row["n"] >= limit:
+            raise HTTPException(429, f"Не больше {limit} проектов в сутки")
     pid = await db.run(
         """INSERT INTO projects(name, category, short_desc, description, url, tg_url, status, submitted_by, created_at)
            VALUES(?,?,?,?,?,?, 'pending', ?, ?)""",
@@ -108,6 +142,7 @@ async def vote(pid: int, body: VoteIn, user=Depends(current_user)):
                ON CONFLICT(project_id, user_id) DO UPDATE SET value=excluded.value""",
             (pid, user["id"], body.value),
         )
+        await social.award(user["id"], f"vote:{pid}", social.XP["vote"])
     return await services.get_project(pid, user["id"])
 
 
@@ -122,6 +157,7 @@ async def verdict(pid: int, body: VerdictIn, user=Depends(current_user)):
                ON CONFLICT(project_id, user_id) DO UPDATE SET verdict=excluded.verdict, ts=excluded.ts""",
             (pid, user["id"], body.verdict, int(time.time())),
         )
+        await social.award(user["id"], f"verdict:{pid}", social.XP["verdict"])
     else:
         raise HTTPException(400, "Неизвестный вердикт")
     return await services.get_project(pid, user["id"])
@@ -149,14 +185,18 @@ async def favorites(user=Depends(current_user)):
 async def comments(pid: int, user=Depends(current_user)):
     await _approved_project(pid)
     rows = await db.q(
-        """SELECT c.id, c.user_id, c.parent_id, c.text, c.created_at, u.first_name, u.username,
+        """SELECT c.id, c.user_id, c.parent_id, c.text, c.created_at, u.first_name, u.username, u.xp, u.pro_until,
              (SELECT COUNT(*) FROM comment_likes l WHERE l.comment_id=c.id) AS likes,
              EXISTS(SELECT 1 FROM comment_likes l WHERE l.comment_id=c.id AND l.user_id=?) AS liked
            FROM comments c JOIN users u ON u.id=c.user_id
            WHERE c.project_id=? AND c.is_deleted=0 ORDER BY c.created_at ASC""",
         (user["id"], pid),
     )
+    owner = (await db.q1("SELECT owner_id FROM projects WHERE id=?", (pid,)))["owner_id"]
     for r in rows:
+        r["is_team"] = bool(owner) and r["user_id"] == owner
+        r["pro"] = r.pop("pro_until") > time.time()
+        r["title"] = social.level_info(r.pop("xp"))["title"]
         r["liked"] = bool(r["liked"])
         r["can_delete"] = user["is_admin"] or r["user_id"] == user["id"]
         r["is_admin_author"] = r["user_id"] in config.ADMIN_IDS
@@ -183,6 +223,12 @@ async def add_comment(pid: int, body: CommentIn, user=Depends(current_user)):
         (pid, user["id"], parent, text, int(time.time())),
     )
     await services.add_event("comment", pid, user["id"], text[:140], cid)
+    await social.award_comment(user["id"], cid)
+    proj = await db.q1("SELECT name, owner_id FROM projects WHERE id=?", (pid,))
+    if proj["owner_id"] and proj["owner_id"] != user["id"]:
+        who = user["first_name"] or user["username"] or "Пользователь"
+        asyncio.create_task(notify_users(
+            [proj["owner_id"]], f"💬 Новый комментарий к <b>{proj['name']}</b> от {who}:\n{text[:200]}", pid))
     return {"id": cid}
 
 
@@ -195,6 +241,9 @@ async def like_comment(cid: int, user=Depends(current_user)):
         await db.run("DELETE FROM comment_likes WHERE comment_id=? AND user_id=?", (cid, user["id"]))
     else:
         await db.run("INSERT INTO comment_likes(comment_id, user_id) VALUES(?,?)", (cid, user["id"]))
+    else_author = await db.q1("SELECT user_id FROM comments WHERE id=?", (cid,))
+    if not had and else_author["user_id"] != user["id"]:
+        await social.award(else_author["user_id"], f"like:{cid}:{user['id']}", social.XP["like"])
     n = await db.q1("SELECT COUNT(*) n FROM comment_likes WHERE comment_id=?", (cid,))
     return {"liked": not had, "likes": n["n"]}
 
@@ -229,16 +278,194 @@ async def leaderboard(user=Depends(current_user)):
     items = await services.list_projects(user["id"], sort="trust")
     voted = [p for p in items if p["up"] + p["down"] + p["paid"] + p["unpaid"] + p["scam"] >= 1]
     people = await db.q(
-        """SELECT * FROM (
-             SELECT u.id, u.first_name, u.username,
-               (SELECT COUNT(*) FROM comments c WHERE c.user_id=u.id AND c.is_deleted=0) AS comments,
-               (SELECT COUNT(*) FROM comment_likes l JOIN comments c ON c.id=l.comment_id
-                 WHERE c.user_id=u.id AND c.is_deleted=0) AS likes
-             FROM users u)
-           WHERE comments + likes > 0
-           ORDER BY (comments + 2*likes) DESC LIMIT 20"""
+        """SELECT id, first_name, username, xp, pro_until,
+             (SELECT COUNT(*) FROM comments c WHERE c.user_id=users.id AND c.is_deleted=0) AS comments,
+             (SELECT COUNT(*) FROM comment_likes l JOIN comments c ON c.id=l.comment_id
+               WHERE c.user_id=users.id AND c.is_deleted=0) AS likes
+           FROM users WHERE xp>0 ORDER BY xp DESC LIMIT 20"""
     )
     for p in people:
-        p["karma"] = p["comments"] + 2 * p["likes"]
+        p["karma"] = p["xp"]
+        p["title"] = social.level_info(p["xp"])["title"]
+        p["pro"] = p.pop("pro_until") > time.time()
         p["is_me"] = p["id"] == user["id"]
     return {"projects": voted[:30], "people": people}
+
+
+# ───────────── статистика, владельцы, пруфы, профиль, оплата ─────────────
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+async def _owner_or_admin(pid: int, user: dict) -> dict:
+    p = await db.q1("SELECT * FROM projects WHERE id=?", (pid,))
+    if not p:
+        raise HTTPException(404, "Проект не найден")
+    if not (user["is_admin"] or (p["owner_id"] and p["owner_id"] == user["id"])):
+        raise HTTPException(403, "Только для владельца проекта")
+    return p
+
+
+@router.post("/projects/{pid}/hit")
+async def hit(pid: int, body: HitIn, user=Depends(current_user)):
+    if body.kind not in ("view", "click"):
+        raise HTTPException(400, "bad kind")
+    p = await db.q1("SELECT owner_id FROM projects WHERE id=? AND status='approved'", (pid,))
+    if p and p["owner_id"] != user["id"] and not user["is_admin"]:
+        await db.run("INSERT OR IGNORE INTO hits(project_id, user_id, day, kind) VALUES(?,?,?,?)",
+                     (pid, user["id"], _today(), body.kind))
+    return {"ok": True}
+
+
+@router.get("/projects/{pid}/cabinet")
+async def cabinet(pid: int, user=Depends(current_user)):
+    p = await _owner_or_admin(pid, user)
+    days = [(datetime.now(timezone.utc) - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
+    rows = await db.q("SELECT day, kind, COUNT(*) n FROM hits WHERE project_id=? AND day>=? GROUP BY day, kind", (pid, days[0]))
+    by = {(r["day"], r["kind"]): r["n"] for r in rows}
+    tot = await db.q("SELECT kind, COUNT(*) n FROM hits WHERE project_id=? GROUP BY kind", (pid,))
+    totals = {r["kind"]: r["n"] for r in tot}
+    full = await services.get_project(pid, user["id"])
+    return {
+        "series": [{"day": d, "views": by.get((d, "view"), 0), "clicks": by.get((d, "click"), 0)} for d in days],
+        "views": totals.get("view", 0), "clicks": totals.get("click", 0),
+        "verified": bool(p["verified"]), "verify_requested": bool(p["verify_requested"]),
+        "featured_until": p["featured_until"], "project": full,
+        "prices": config.PRICES,
+    }
+
+
+@router.post("/projects/{pid}/claim")
+async def claim(pid: int, body: ClaimIn, user=Depends(current_user)):
+    p = await db.q1("SELECT id, owner_id FROM projects WHERE id=? AND status='approved'", (pid,))
+    if not p:
+        raise HTTPException(404, "Проект не найден")
+    if p["owner_id"]:
+        raise HTTPException(409, "У проекта уже есть владелец")
+    if await db.q1("SELECT 1 x FROM claims WHERE project_id=? AND user_id=? AND status='pending'", (pid, user["id"])):
+        raise HTTPException(409, "Заявка уже отправлена, ждём проверки")
+    await db.run(
+        """INSERT INTO claims(project_id, user_id, note, status, ts) VALUES(?,?,?, 'pending', ?)
+           ON CONFLICT(project_id, user_id) DO UPDATE SET note=excluded.note, status='pending', ts=excluded.ts""",
+        (pid, user["id"], body.note.strip(), int(time.time())),
+    )
+    asyncio.create_task(notify_admins_claim(pid, user["id"], body.note.strip()))
+    return {"ok": True}
+
+
+# ── пруфы ──
+PROOF_DIR = os.path.join(os.path.dirname(config.DB_PATH) or ".", "proofs")
+
+
+@router.get("/projects/{pid}/proofs")
+async def proofs(pid: int, user=Depends(current_user)):
+    rows = await db.q(
+        """SELECT r.id, r.note, r.created_at, u.first_name, u.username FROM proofs r JOIN users u ON u.id=r.user_id
+           WHERE r.project_id=? AND r.status='approved' ORDER BY r.created_at DESC LIMIT 12""", (pid,))
+    return {"items": rows}
+
+
+@router.get("/proofs/{rid}/img")
+async def proof_img(rid: int):
+    r = await db.q1("SELECT file FROM proofs WHERE id=? AND status='approved'", (rid,))
+    path = os.path.join(PROOF_DIR, r["file"]) if r else ""
+    if not r or not os.path.isfile(path):
+        raise HTTPException(404, "Нет изображения")
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.post("/projects/{pid}/proofs")
+async def add_proof(pid: int, body: ProofIn, user=Depends(current_user)):
+    await _approved_project(pid)
+    head, _, b64 = body.image.partition(",")
+    try:
+        raw = base64.b64decode(b64 or head, validate=False)
+    except Exception:
+        raise HTTPException(400, "Не удалось прочитать картинку")
+    if raw[:3] == b"\xff\xd8\xff":
+        ext = "jpg"
+    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
+        ext = "png"
+    else:
+        raise HTTPException(400, "Нужна картинка JPG или PNG")
+    if len(raw) > 2_000_000:
+        raise HTTPException(400, "Картинка слишком большая")
+    if await db.q1("SELECT 1 x FROM proofs WHERE project_id=? AND user_id=? AND status IN ('pending','approved')", (pid, user["id"])):
+        raise HTTPException(409, "Ты уже отправлял пруф для этого проекта")
+    day = await db.q1("SELECT COUNT(*) n FROM proofs WHERE user_id=? AND created_at>?", (user["id"], int(time.time()) - 86400))
+    if day["n"] >= 5:
+        raise HTTPException(429, "Не больше 5 пруфов в сутки")
+    os.makedirs(PROOF_DIR, exist_ok=True)
+    rid = await db.run("INSERT INTO proofs(project_id, user_id, file, note, created_at) VALUES(?,?,?,?,?)",
+                       (pid, user["id"], "tmp", body.note.strip(), int(time.time())))
+    fname = f"{rid}.{ext}"
+    with open(os.path.join(PROOF_DIR, fname), "wb") as f:
+        f.write(raw)
+    await db.run("UPDATE proofs SET file=? WHERE id=?", (fname, rid))
+    asyncio.create_task(notify_admins_proof(rid))
+    return {"id": rid, "status": "pending"}
+
+
+# ── профиль и рефералы ──
+@router.post("/ref")
+async def ref(body: RefIn, user=Depends(current_user)):
+    code = body.code[2:] if body.code.startswith("r_") else ""
+    if code.isdigit():
+        inviter = await social.register_ref(user["id"], int(code))
+        if inviter:
+            asyncio.create_task(notify_users([inviter], f"🎉 По твоей ссылке пришёл новый участник. +{social.XP['ref']} XP."))
+    return {"ok": True}
+
+
+@router.get("/profile")
+async def profile(user=Depends(current_user)):
+    u = await db.q1("SELECT xp, pro_until, refs FROM users WHERE id=?", (user["id"],))
+    s = await db.q1(
+        """SELECT (SELECT COUNT(*) FROM comments WHERE user_id=:u AND is_deleted=0) comments,
+                  (SELECT COUNT(*) FROM comment_likes l JOIN comments c ON c.id=l.comment_id
+                    WHERE c.user_id=:u AND c.is_deleted=0) likes,
+                  (SELECT COUNT(*) FROM verdicts WHERE user_id=:u) verdicts,
+                  (SELECT COUNT(*) FROM proofs WHERE user_id=:u AND status='approved') proofs,
+                  (SELECT COUNT(*) FROM votes WHERE user_id=:u) votes,
+                  (SELECT COUNT(*) FROM projects WHERE owner_id=:u) projects""", {"u": user["id"]})
+    pro = u["pro_until"] > time.time()
+    mine_ids = {r["id"] for r in await db.q("SELECT id FROM projects WHERE owner_id=?", (user["id"],))}
+    mine = await services.list_projects(user["id"], only_ids=mine_ids)
+    return {
+        **social.level_info(u["xp"]),
+        "pro": pro, "pro_until": u["pro_until"], "refs": u["refs"], **{k: s[k] for k in ("comments", "likes", "votes", "verdicts", "proofs")},
+        "badges": social.badges({**s, "refs": u["refs"], "pro": pro}),
+        "my_projects": mine, "bot": config.BOT_USERNAME,
+        "prices": config.PRICES, "levels": [{"xp": t, "title": n} for t, n in social.LEVELS],
+        "xp_rules": social.XP,
+    }
+
+
+# ── оплата Stars ──
+@router.post("/pay")
+async def pay(body: PayIn, user=Depends(current_user)):
+    if body.kind not in config.PRICES:
+        raise HTTPException(400, "Неизвестный товар")
+    if not bot:
+        raise HTTPException(503, "Оплата недоступна")
+    pid = None
+    if body.kind != "pro":
+        if not body.project_id:
+            raise HTTPException(400, "Не указан проект")
+        p = await _owner_or_admin(body.project_id, user)
+        if p["status"] != "approved":
+            raise HTTPException(400, "Проект ещё не одобрен")
+        if body.kind == "verify" and p["verified"]:
+            raise HTTPException(409, "Значок уже выдан")
+        pid = p["id"]
+    from aiogram.types import LabeledPrice
+    price = config.PRICES[body.kind]
+    name = config.PRODUCT_NAMES[body.kind]
+    link = await bot.create_invoice_link(
+        title=name[:32],
+        description=(f"Проект: {p['name']}" if pid else "Оповещения о падении проектов, х3 лимит добавления, значок PRO")[:255],
+        payload=f"{body.kind}:{pid or 0}",
+        currency="XTR",
+        prices=[LabeledPrice(label=name[:32], amount=price)],
+    )
+    return {"link": link, "stars": price}

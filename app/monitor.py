@@ -56,7 +56,7 @@ async def check_project(client, p: dict, notify=None) -> None:
                 if event == "status_down"
                 else f"🟢 <b>{_esc(p['name'])}</b> снова онлайн."
             )
-            await notify(await services.favorite_user_ids(p["id"]), text, p["id"])
+            await notify(await services.alert_user_ids(p["id"]), text, p["id"])
 
 
 def _esc(s: str) -> str:
