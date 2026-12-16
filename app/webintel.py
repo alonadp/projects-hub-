@@ -294,6 +294,28 @@ def _needles(name: str, host: str) -> list[str]:
     return [host]
 
 
+async def _public_posts(client, q: str) -> list[tuple]:
+    """Поиск по публичным постам всего Telegram (messages из channels.searchPosts).
+    Бесплатных запросов в день мало; платные (за Stars) не используем. Возвращает (текст, ссылки, @канал, id, id канала)."""
+    from telethon.tl.functions.channels import CheckSearchPostsFloodRequest, SearchPostsRequest
+    from telethon.tl.types import InputPeerEmpty
+    fl = await client(CheckSearchPostsFloodRequest(query=q))
+    if not (getattr(fl, "query_is_free", False) or getattr(fl, "remains", 0) > 0):
+        log.info("searchPosts: free quota is over")
+        return []
+    res = await client(SearchPostsRequest(offset_rate=0, offset_peer=InputPeerEmpty(), offset_id=0, limit=100, query=q))
+    chats = {c.id: c for c in getattr(res, "chats", [])}
+    out = []
+    for m in getattr(res, "messages", []):
+        cid = getattr(getattr(m, "peer_id", None), "channel_id", 0)
+        links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
+        rm = getattr(m, "reply_markup", None)
+        for row in getattr(rm, "rows", []) or []:
+            links += [getattr(b, "url", "") or "" for b in row.buttons]
+        out.append((getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chats.get(cid), "username", None), m.id, cid))
+    return out
+
+
 async def tg_posts(name: str, host: str) -> dict | None:
     """Ищет упоминания в публичных Telegram-каналах. Учитываются и ссылки, спрятанные под слова или кнопки.
     None, если вход Telethon не настроен или поиск не удался."""
@@ -304,22 +326,30 @@ async def tg_posts(name: str, host: str) -> dict | None:
         return None
     queries_ = needles + ([name] if host.startswith("t.me/") and len(name) >= 5 else [])
     msgs, seen = [], set()
+
+    def add(text, links, user, mid, cid):
+        key = (cid, mid)
+        if key in seen:
+            return
+        seen.add(key)
+        if not text and not links:
+            return
+        msgs.append({"text": text, "links": links, "url": f"https://t.me/{user}/{mid}" if user else "", "chan": f"@{user}" if user else ""})
+
     try:
         for q in queries_[:3]:
+            # 1) поиск по всем публичным постам Telegram (даёт несколько бесплатных запросов в день)
+            try:
+                for t_, l_, u_, i_, c_ in await _public_posts(client, q):
+                    add(t_, l_, u_, i_, c_)
+            except Exception:
+                log.info("public posts search unavailable", exc_info=True)
+            # 2) глобальный поиск по чатам и каналам, где состоит вход, плюс найденным публичным
             async for m in client.iter_messages(None, search=q, limit=60):
-                text = getattr(m, "message", "") or ""
-                key = (getattr(getattr(m, "chat", None), "id", 0), m.id)
-                if key in seen:
-                    continue
-                seen.add(key)
                 links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
                 links += [getattr(b, "url", "") or "" for b in (getattr(m, "buttons", None) or [])] if getattr(m, "buttons", None) else []
-                if not text and not any(links):
-                    continue
                 chat = getattr(m, "chat", None)
-                user = getattr(chat, "username", None)
-                msgs.append({"text": text, "links": " ".join(x for x in links if x), "url": f"https://t.me/{user}/{m.id}" if user else "",
-                             "chan": f"@{user}" if user else ""})
+                add(getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chat, "username", None), m.id, getattr(chat, "id", 0))
             await asyncio.sleep(1)
     except Exception:
         log.warning("telegram search failed", exc_info=True)
