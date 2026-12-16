@@ -13,7 +13,7 @@ CLIENT = None  # подключённый Telethon-клиент, им польз
 
 async def run_userbot() -> None:
     global CLIENT
-    if not (config.TG_API_ID and config.TG_API_HASH and config.SOURCE_CHANNELS):
+    if not (config.TG_API_ID and config.TG_API_HASH):  # каналы-источники необязательны: вход нужен и для поиска по Telegram
         return
     from telethon import TelegramClient, events
 
@@ -31,7 +31,6 @@ async def run_userbot() -> None:
             except OSError:
                 pass
 
-            @client.on(events.NewMessage(chats=config.SOURCE_CHANNELS))
             async def handler(event):
                 try:
                     msg = event.message
@@ -49,7 +48,11 @@ async def run_userbot() -> None:
                 except Exception:
                     log.exception("userbot handler")
 
-            log.info("Telethon: слушаю каналы %s", ", ".join(config.SOURCE_CHANNELS))
+            if config.SOURCE_CHANNELS:
+                client.add_event_handler(handler, events.NewMessage(chats=config.SOURCE_CHANNELS))
+                log.info("Telethon: слушаю каналы %s", ", ".join(config.SOURCE_CHANNELS))
+            else:
+                log.info("Telethon: вход есть, каналов-источников нет (работает только поиск по Telegram и статистика каналов)")
             await client.run_until_disconnected()
         except asyncio.CancelledError:
             raise
