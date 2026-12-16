@@ -132,14 +132,10 @@ async def _collect(url: str, key: str, name: str) -> dict:
 
 
 async def run(raw: str, user_id: int, is_admin: bool = False, pro: bool = False) -> dict:
-    """Проверить ссылку. Свежий результат (до CACHE_H часов) берётся из кэша и лимит не тратит."""
+    """Проверить ссылку. Каждый запуск ищет заново, старый результат не показывается."""
     url, key, name = parse_target(raw)
     now = int(time.time())
-    row = await db.q1("SELECT data, ts FROM link_checks WHERE key=?", (key,))
-    if row and row["ts"] > now - CACHE_H * 3600:
-        res = json.loads(row["data"])
-        res["cached"] = True
-    else:
+    if True:
         await _quota(user_id, is_admin, pro)
         await db.run("INSERT INTO check_log(user_id, key, ts) VALUES(?,?,?)", (user_id, key, now))
         try:
