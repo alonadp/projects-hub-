@@ -25,6 +25,7 @@ SOURCE_CHANNELS = [x.strip().lstrip("@").replace("https://t.me/", "") for x in o
 SESSION_PATH = os.getenv("SESSION_PATH", "data/userbot")
 
 DIGEST_CHAT = os.getenv("DIGEST_CHAT", "").strip()  # канал для автопоста Топ-5, напр. @mychannel (бот — админ)
+WEB_FREE = os.getenv("WEB_FREE", "0") == "1"  # 1 = искать отзывы бесплатно (DuckDuckGo), даже если есть ключ ИИ
 SCAN_PER_DAY = int(os.getenv("SCAN_PER_DAY", "3"))        # проверок «на скам» в сутки на человека
 SCAN_PER_DAY_PRO = int(os.getenv("SCAN_PER_DAY_PRO", "15"))
 SCAN_CACHE_HOURS = int(os.getenv("SCAN_CACHE_HOURS", "6"))  # свежую проверку проекта повторно не запускаем

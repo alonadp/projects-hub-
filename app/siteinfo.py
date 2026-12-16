@@ -114,10 +114,35 @@ async def ai_extract(text: str) -> dict | None:
         return None
 
 
+CUR = r"(\$|usd[t]?|usdc|ton|btc|eth|trx|doge|руб\w*|₽|rub|eur|€|грн|uah)"
+MIN_RE = re.compile(r"(?:мин(?:имальн\w*|\.)?\s*(?:сумма\s*)?(?:для\s*)?(?:вывод\w*|выплат\w*)|min(?:imum)?\.?\s*(?:amount\s*)?(?:for\s*)?withdraw\w*|вывод\s*от|withdraw\w*\s*from)"
+                    r"\D{0,25}?(\d+(?:[.,]\d+)?)\s*" + CUR + "?", re.I)
+FEE_RE = re.compile(r"(?:комисси\w*|fee)\D{0,20}?(\d+(?:[.,]\d+)?)\s*%", re.I)
+INCOME_RE = re.compile(r"(?:до|up to)\s*[$€]?\s*\d[\d\s.,]*\s*" + CUR + r"?\s*(?:в|per|a|/)\s*(?:день|сутки|час|месяц|day|hour|month)", re.I)
+METHODS = [("TON", "TON"), ("USDT", "USDT"), ("BTC", "Bitcoin|BTC"), ("ETH", "Ethereum|ETH"), ("Карта", "visa|mastercard|банковск\w* карт|карта"),
+           ("PayPal", "paypal"), ("Payeer", "payeer"), ("FaucetPay", "faucetpay"), ("Qiwi", "qiwi"), ("ЮMoney", "юmoney|yoomoney|юмани")]
+
+
+def heuristic_extract(text: str) -> dict:
+    """Бесплатный разбор без ИИ: ищем в тексте страницы явные формулировки про вывод, комиссию и вложения."""
+    out: dict = {}
+    m = MIN_RE.search(text)
+    if m:
+        out["min_withdrawal"] = {"amount": m.group(1).replace(",", "."), "currency": (m.group(2) or "").replace("$", "USD")}
+    out["withdraw_methods"] = [name for name, pat in METHODS if re.search(pat, text, re.I)][:6]
+    f = FEE_RE.search(text)
+    if f:
+        out["fee_percent"] = f.group(1).replace(",", ".")
+    if re.search(r"без\s+вложени|без\s+депозит|no\s+deposit|бесплатн\w+\s+старт|free to start|начни\s+бесплатно", text, re.I):
+        out["needs_investment"] = False
+    inc = INCOME_RE.search(text)
+    if inc:
+        out["claimed_income"] = inc.group(0)[:160]
+    return out
+
+
 async def analyze(pid: int, force: bool = False) -> str:
     """→ ok | no_key | no_page | no_data | skip"""
-    if not config.ANTHROPIC_API_KEY:
-        return "no_key"
     p = await db.q1("SELECT id, url, site_ts FROM projects WHERE id=?", (pid,))
     if not p or (not force and p["site_ts"] > time.time() - TTL):
         return "skip"
@@ -126,7 +151,7 @@ async def analyze(pid: int, force: bool = False) -> str:
     if len(text) < 80:
         await db.run("UPDATE projects SET site_ts=? WHERE id=?", (now, pid))
         return "no_page"
-    raw = await ai_extract(text)
+    raw = await ai_extract(text) if config.ANTHROPIC_API_KEY else heuristic_extract(text)
     if raw is None:
         return "no_data"
     info = clean(raw)

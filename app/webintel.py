@@ -84,6 +84,85 @@ async def web_report(name: str, url: str) -> dict | None:
         return None
 
 
+# ───────────── бесплатный режим: поиск DuckDuckGo + подсчёт слов ─────────────
+NEG = ("не платит", "не платят", "не выплачивает", "не выплатил", "не вывод", "развод", "лохотрон", "обман", "скам", "scam", "fraud",
+       "не получилось вывести", "заблокировал", "заблокировали", "кидают", "кинули", "пирамида", "not paying", "didn't pay", "ripoff")
+POS = ("платит", "выплатил", "выплатили", "вывел", "вывела", "вывод пришёл", "вывод пришел", "реально платит", "paying", "legit", "paid me", "получил выплату")
+NEG_NEAR_NO = ("не скам", "не развод", "не лохотрон", "not a scam", "not scam", "не обман")
+
+
+def classify_results(results: list[dict], name: str, host: str) -> dict:
+    """Грубая оценка без ИИ: считаем в заголовках и описаниях найденных страниц слова про обман и про выплаты.
+    Берём только страницы, где упомянут проект, и не его собственный сайт."""
+    key_name, key_host = name.lower(), host.lower()
+    neg = pos = used = 0
+    neg_src, pos_src, any_src = [], [], []
+    seen = set()
+    for r in results:
+        url = r.get("href") or r.get("url") or ""
+        title, body = r.get("title") or "", r.get("body") or ""
+        text = f"{title} {body}".lower()
+        if not url.startswith("http") or url in seen or _host(url) == key_host or key_host in _host(url):
+            continue
+        if key_name not in text and key_host not in text:
+            continue
+        seen.add(url)
+        used += 1
+        clean_text = text
+        for ph in NEG_NEAR_NO:
+            clean_text = clean_text.replace(ph, " ")
+        n = any(w in clean_text for w in NEG)
+        pos_text = clean_text
+        for w in NEG:  # «не платит» не должно считаться подтверждением выплат
+            pos_text = pos_text.replace(w, " ")
+        g = any(w in pos_text for w in POS)
+        neg += n
+        pos += g
+        item = {"url": url, "title": title[:90] or _host(url)}
+        if n:
+            neg_src.append(item)
+        if g:
+            pos_src.append(item)
+        any_src.append(item)
+    if used < 2:
+        verdict = "no_data"
+    elif neg >= 2 and neg >= 2 * pos:
+        verdict = "negative"
+    elif pos >= 2 and pos >= 2 * neg:
+        verdict = "positive"
+    elif neg and pos:
+        verdict = "mixed"
+    else:
+        verdict = "no_data"
+    src = (neg_src if verdict == "negative" else pos_src if verdict == "positive" else neg_src[:2] + pos_src[:3] or any_src)[:5]
+    summary = {"no_data": f"Независимых упоминаний найдено мало ({used}), выводов не делаем.",
+               "negative": f"В выдаче поиска чаще встречаются жалобы: {neg} из {used} страниц с упоминанием проекта.",
+               "positive": f"В выдаче поиска чаще встречаются подтверждения выплат: {pos} из {used} страниц с упоминанием проекта.",
+               "mixed": f"Мнения разные: жалобы на {neg} страницах, подтверждения выплат на {pos} из {used}."}[verdict]
+    return {"verdict": verdict, "summary": summary + " Упрощённая проверка без ИИ.", "scam_reports": min(neg, 20),
+            "positive_reports": min(pos, 20), "sources": src, "mode": "free"}
+
+
+def _ddg(query: str) -> list[dict]:
+    from ddgs import DDGS
+    return DDGS().text(query, region="ru-ru", max_results=10) or []
+
+
+async def free_web_report(name: str, url: str) -> dict | None:
+    """Бесплатный поиск без ключей. Может не сработать, если поисковик ограничил запросы, тогда вернёт None."""
+    import asyncio
+    host = _host(url)
+    results: list[dict] = []
+    for q in (f'"{name}" отзывы выплаты', f'"{name}" развод скам не платит'):
+        try:
+            results += await asyncio.to_thread(_ddg, q)
+        except Exception:
+            log.warning("free search failed for %s", name)
+            break
+        await asyncio.sleep(2)
+    return classify_results(results, name, host) if results else None
+
+
 # ───────────── Telegram-канал ─────────────
 def tg_username(url: str, tg_url: str) -> str:
     for u in (tg_url, url):
@@ -151,11 +230,12 @@ async def analyze(pid: int, force: bool = False) -> str:
     p = await db.q1("SELECT id, name, url, tg_url, ext_ts, ext_info FROM projects WHERE id=?", (pid,))
     if not p or (not force and p["ext_ts"] > time.time() - TTL):
         return "skip"
-    web = await web_report(p["name"], p["url"]) if config.ANTHROPIC_API_KEY else None
+    use_ai = bool(config.ANTHROPIC_API_KEY) and not config.WEB_FREE
+    web = await (web_report if use_ai else free_web_report)(p["name"], p["url"])
     tg = await tg_stats(tg_username(p["url"], p["tg_url"]))
     if not web and not tg:
         await db.run("UPDATE projects SET ext_ts=? WHERE id=?", (int(time.time()) - TTL + 86400, pid))  # повтор через сутки
-        return "no_key" if not config.ANTHROPIC_API_KEY else "no_data"
+        return "no_data"
     old = json.loads(p["ext_info"]) if p["ext_info"] else {}
     ext = {"web": web or old.get("web"), "tg": tg or old.get("tg"), "ts": int(time.time())}
     await db.run("UPDATE projects SET ext_info=?, ext_ts=? WHERE id=?", (json.dumps(ext, ensure_ascii=False), ext["ts"], pid))
