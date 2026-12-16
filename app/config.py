@@ -68,3 +68,9 @@ WATCH_MAX = int(os.getenv("WATCH_MAX", "150"))              # сколько к�
 WATCH_PER_RUN = int(os.getenv("WATCH_PER_RUN", "3"))        # сколько новых каналов за один заход (за заход (раз в 3 часа))
 WATCH_KEYWORDS = [x.strip() for x in os.getenv("WATCH_KEYWORDS", "заработок бот,заработок в телеграм,тапалки,мини-приложения заработок,airdrop,крипто заработок,ton заработок,выплаты бот,обзор ботов заработок").split(",") if x.strip()]
 TG_SEARCH_STARS = int(os.getenv("TG_SEARCH_STARS", "0"))   # макс. Stars за один платный запрос поиска по всем постам Telegram; 0 = только бесплатные
+
+# ИИ-агент: сам придумывает запросы, ищет в сети и Telegram, открывает страницы и делает вывод (как Grok)
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-chat").strip()
+AGENT = os.getenv("AGENT", "1") == "1"                     # 0 = выключить агента
+AGENT_STEPS = int(os.getenv("AGENT_STEPS", "8"))           # максимум обращений к инструментам за проверку

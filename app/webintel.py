@@ -93,6 +93,20 @@ async def web_report(name: str, url: str) -> dict | None:
         return None
 
 
+async def smart_report(name: str, url: str) -> dict | None:
+    """Главный вход: ИИ-агент (если настроен), иначе поиск Claude, иначе бесплатный режим."""
+    from . import agent
+    if agent.enabled():
+        r = await agent.run(name, _host(url))
+        if r:
+            return r
+    if config.ANTHROPIC_API_KEY and not config.WEB_FREE:
+        r = await web_report(name, url)
+        if r:
+            return r
+    return await free_web_report(name, url)
+
+
 # ───────────── бесплатный режим: поиск DuckDuckGo + подсчёт слов ─────────────
 NEG = ("мошенник", "мошеннич", "кидалов", "не выводит", "не выводят", "не могу вывести", "заморозил", "фейк", "не вывел", "не вывела", "не смог вывести", "не смогла вывести", "не платит", "не платят", "не выплачивает", "не выплатил", "не вывод", "развод", "лохотрон", "обман", "скам", "scam", "fraud",
        "не получилось вывести", "заблокировал", "заблокировали", "кидают", "кинули", "пирамида", "not paying", "didn't pay", "ripoff", "rug pull", "rugpull", "honeypot", "wallet drain", "drainer", "fake airdrop", "can't withdraw", "cannot withdraw", "withdrawal failed", "withdrawal blocked", "ponzi", "не приходят выплаты", "вывод заблокирован", "вывод недоступен", "не дают вывести", "не дали вывести")
@@ -453,6 +467,8 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
                                   "checked": 0, "mode": "free"}
     web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd", "chans")}
     web["tg_posts"]["list"] = tgp.get("all", [])
+    if web.get("mode") == "agent":  # вывод и счётчики уже сделал агент; свои подсчёты по словам лишь показываем списком
+        return web
     web.pop("search_failed", None) if tgp["found"] else None
     web["scam_reports"] = min(20, web.get("scam_reports", 0) + tgp["neg"])
     web["positive_reports"] = min(20, web.get("positive_reports", 0) + tgp["pos"])
@@ -556,12 +572,11 @@ async def analyze(pid: int, force: bool = False) -> str:
     p = await db.q1("SELECT id, name, url, tg_url, ext_ts, ext_info FROM projects WHERE id=?", (pid,))
     if not p or (not force and p["ext_ts"] > time.time() - TTL):
         return "skip"
-    use_ai = bool(config.ANTHROPIC_API_KEY) and not config.WEB_FREE
-    web = await (web_report if use_ai else free_web_report)(p["name"], p["url"])
+    web = await smart_report(p["name"], p["url"])
     tg = await tg_stats(tg_username(p["url"], p["tg_url"]))
     web = merge_tg(web, await tg_posts(p["name"], _host(p["url"])))
-    if web and web.get("search_failed") and not tg:
-        web = None  # не сохраняем «ничего не нашли», когда поиск просто не ответил
+    if web and web.get("search_failed") and not web.get("tg_posts", {}).get("found"):
+        web = None  # не сохраняем «ничего не нашли», когда поиск просто не ответил: остаётся прежний отчёт
     if not web and not tg:
         await db.run("UPDATE projects SET ext_ts=? WHERE id=?", (int(time.time()) - TTL + 86400, pid))  # повтор через сутки
         return "no_data"
