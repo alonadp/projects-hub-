@@ -625,6 +625,7 @@ async def cmd_cancel(m: Message):
 
 
 def msg_urls(m: Message) -> list[str]:
+    """Все ссылки поста: в тексте, под словами (text_link), в упоминаниях @бот и в кнопках под постом."""
     text = m.text or m.caption or ""
     out = []
     for en in (m.entities or []) + (m.caption_entities or []):
@@ -632,7 +633,16 @@ def msg_urls(m: Message) -> list[str]:
             out.append(en.url)
         elif en.type == "url":
             out.append(en.extract_from(text))
-    return out + ingest.extract_urls(text)
+        elif en.type == "mention":
+            out.append("https://t.me/" + en.extract_from(text).lstrip("@"))
+    for row in (m.reply_markup.inline_keyboard if m.reply_markup else []):
+        for b in row:
+            if b.url:
+                out.append(b.url)
+            elif b.web_app:
+                out.append(b.web_app.url)
+    out = [u for u in out if u and not u.startswith("tg://")]
+    return list(dict.fromkeys(out + ingest.extract_urls(text)))
 
 
 @router.channel_post(F.text | F.caption)
@@ -719,7 +729,20 @@ async def on_admin_post(m: Message):
     elif res["status"] == "duplicate":
         await m.answer("Такой проект уже есть в каталоге или в очереди.")
     else:
-        await m.answer("Не нашёл здесь проект или ссылку. Нужен пост со ссылкой на сайт, бота или приложение.")
+        await m.answer({
+            "short": "Слишком короткий текст. Перешли пост целиком: нужно хотя бы пара слов про проект и ссылка.",
+            "no_url": "В этом посте нет ссылки (ни в тексте, ни под словами, ни в кнопках). Пришли ссылку отдельным сообщением вместе с названием.",
+        }.get(res.get("reason"), "Ссылку нашёл, но не похоже, что это проект для заработка (или не удалось разобрать пост). "
+                                "Если это проект, пришли так: <code>Название — описание</code> и ссылку."))
+
+
+@router.message(F.chat.type == "private", ~F.text, ~F.caption)
+async def on_admin_nontext(m: Message):
+    """Переслали картинку/файл без подписи: сказать, что делать, а не молчать."""
+    if is_admin(m.from_user.id) and not m.from_user.is_bot and (m.photo or m.video or m.document or m.animation):
+        urls = msg_urls(m)
+        await m.answer("У поста нет текста, разбирать нечего." + (f" Ссылки в кнопках: {len(urls)}. Пришли текст с названием." if urls else
+                                                                    " Пришли пост с подписью или текстом и ссылкой."))
 
 
 async def run_bot() -> None:

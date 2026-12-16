@@ -162,12 +162,18 @@ KEYWORDS = [("sms", ("смс", "sms", "звонк")), ("mining", ("майнин�
 def heuristic_parse(text: str, urls: list[str]) -> dict | None:
     if not urls:
         return None
+    def is_chan(u):  # t.me/канал без бота и параметров — это скорее чат проекта, а не он сам
+        h, path = _host(u), urlsplit(u).path.strip("/")
+        return h in ("t.me", "telegram.me") and not path.lower().rstrip("/").endswith("bot") and "/" not in path and "start" not in u
+    main = next((u for u in urls if not is_chan(u)), urls[0])
+    chan = next((u for u in urls if is_chan(u) and u != main), "")
     lines = [re.sub(r"^[^\wА-Яа-я]+", "", ln).strip() for ln in (text or "").splitlines() if ln.strip()]
-    name = re.sub(r"https?://\S+", "", lines[0] if lines else "").strip(" -—|:.")[:40] or _host(urls[0])
+    first = re.split(r"\s[—–-]\s|[:|]", re.sub(r"https?://\S+", "", lines[0] if lines else ""))[0]
+    name = first.strip(" -—|:.")[:40] or _host(urls[0])
     low = (text or "").lower()
     cat = next((k for k, words in KEYWORDS if any(w in low for w in words)), "other")
     body = " ".join(re.sub(r"https?://\S+", "", " ".join(lines[1:])).split())
-    return {"is_project": True, "name": name, "category": cat, "url": urls[0], "tg_url": "",
+    return {"is_project": True, "name": name, "category": cat, "url": main, "tg_url": chan,
             "short_desc": (body or name)[:110], "description": body[:600]}
 
 
@@ -182,7 +188,8 @@ def validate(d: dict, urls: list[str]) -> dict | None:
     tg = allowed.get(url_key(services.normalize_url(str(d.get("tg_url", ""))))) if d.get("tg_url") else ""
     name = str(d.get("name", "")).strip()[:40]
     short = str(d.get("short_desc", "")).strip()[:120]
-    if len(name) < 2 or len(short) < 5:
+    short = short or name
+    if len(name) < 2:
         return None
     cat = d.get("category") if d.get("category") in config.CATEGORY_KEYS else "other"
     return {"name": name, "category": cat, "url": url, "tg_url": tg if tg and tg != url else "",
@@ -195,7 +202,7 @@ async def parse_post(text: str, urls: list[str]) -> dict | None:
     if not urls:
         return None
     raw = await ai_parse(text, urls)
-    if raw is None and not config.ANTHROPIC_API_KEY:
+    if raw is None:  # нет ключа или ИИ не ответил (ошибка, лимит) — разбираем по правилам
         raw = heuristic_parse(text, urls)
     return validate(raw, urls) if raw else None
 
@@ -204,11 +211,13 @@ async def parse_post(text: str, urls: list[str]) -> dict | None:
 async def ingest(text: str, urls: list[str], source: str) -> dict:
     """→ {"status": "created"|"duplicate"|"skip", "pid", "ref", "project"}"""
     text = (text or "").strip()
-    if len(text) < 15:
-        return {"status": "skip"}
+    if len(text) < 15 or len(URL_RE.sub("", text).strip()) < 8:  # без учёта самих ссылок должно остаться хоть пара слов
+        return {"status": "skip", "reason": "short"}
+    if not [u for u in urls if "." in u] and not extract_urls(text):
+        return {"status": "skip", "reason": "no_url"}
     parsed = await parse_post(text, urls)
     if not parsed:
-        return {"status": "skip"}
+        return {"status": "skip", "reason": "not_project"}
     url, ref_status = await apply_ref(parsed["url"])
     key = url_key(parsed["url"])
     for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending')"):
