@@ -324,6 +324,13 @@ function tgBlock(p) {
   return `<div class="box" style="margin:0 0 10px">${rows.map(([a, b]) => `<div class="crow2"><span>${a}</span><b class="sm">${b}</b></div>`).join('')}
     ${t.about ? `<div class="hint" style="margin:6px 0 0">Описание: ${esc(t.about.slice(0, 200))}${t.about.length > 200 ? '…' : ''}</div>` : ''}</div>`;
 }
+function tgList(w) {
+  const l = w.tg_posts && w.tg_posts.list; if (!l || !l.length) return '';
+  const extra = w.tg_posts.found - l.length;
+  return `<details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Все посты из Telegram: ${w.tg_posts.found}</summary>
+    ${l.map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left"><span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>${esc(x.title)} ${ic('out', 12)}</button>`).join('')}
+    ${extra > 0 ? `<div class="hint">Ещё ${extra} постов не показаны.</div>` : ''}</details>`;
+}
 function scanResultHtml(p, meta) {
   const r = p.risk, cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
   const verdict = p.status_text || { low: 'Явных признаков скама не найдено', mid: 'Есть тревожные признаки, будь осторожен', high: 'Высокий риск скама, лучше не вкладывать', unknown: 'Данных пока мало для уверенной оценки' }[r.level];
@@ -332,7 +339,7 @@ function scanResultHtml(p, meta) {
   const web = w ? `<div class="crow2" style="display:block"><b class="sm" style="max-width:none;text-align:left">В сети: ${esc(({ positive: 'в основном положительно', mixed: 'мнения разные', negative: 'пишут о проблемах', no_data: 'независимых данных не нашли' })[w.verdict])}</b>
       ${w.summary ? `<div class="muted" style="margin-top:4px">${esc(w.summary)}</div>` : ''}
       ${w.search_failed ? `<div class="hint" style="margin:4px 0;color:var(--mid)">Поисковик с сервера не ответил, отзывы проверить не удалось. Попробуй позже.</div>` : w.found != null ? `<div class="hint" style="margin:4px 0">Найдено страниц: ${w.found}, с упоминанием сайта: ${w.checked || 0}${w.tg_posts ? `. Постов в Telegram: ${w.tg_posts.found}${w.tg_posts.wd ? `, про выводы: ${w.tg_posts.wd}` : ''}${w.tg_posts.promo ? ` (реклама: ${w.tg_posts.promo})` : ''}` : ''}</div>` : w.checked != null ? `<div class="hint" style="margin:4px 0">Проверено страниц в сети: ${w.checked}</div>` : ''}
-      ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${x.tone ? `<span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>` : ''}${esc(x.title)} ${ic('out', 12)}</button>`).join('')}</div>` : `<div class="hint">Отзывы в сети найти не удалось: поисковик не ответил. Попробуй позже.</div>`;
+      ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${x.tone ? `<span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>` : ''}${esc(x.title)} ${ic('out', 12)}</button>`).join('')}${tgList(w)}</div>` : `<div class="hint">Отзывы в сети найти не удалось: поисковик не ответил. Попробуй позже.</div>`;
   const when = meta && meta.cached ? 'Проверка свежая, показан недавний результат.' : 'Данные только что обновлены.';
   return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
     <p><b>${esc(verdict)}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${tgBlock(p)}${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}

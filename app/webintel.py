@@ -97,7 +97,32 @@ async def web_report(name: str, url: str) -> dict | None:
 NEG = ("мошенник", "мошеннич", "кидалов", "не выводит", "не выводят", "не могу вывести", "заморозил", "фейк", "не вывел", "не вывела", "не смог вывести", "не смогла вывести", "не платит", "не платят", "не выплачивает", "не выплатил", "не вывод", "развод", "лохотрон", "обман", "скам", "scam", "fraud",
        "не получилось вывести", "заблокировал", "заблокировали", "кидают", "кинули", "пирамида", "not paying", "didn't pay", "ripoff", "rug pull", "rugpull", "honeypot", "wallet drain", "drainer", "fake airdrop", "can't withdraw", "cannot withdraw", "withdrawal failed", "withdrawal blocked", "ponzi", "не приходят выплаты", "вывод заблокирован", "вывод недоступен", "не дают вывести", "не дали вывести")
 POS = ("выплата пришла", "выплаты приходят", "деньги пришли", "платит", "выплатил", "выплатили", "вывел", "вывела", "вывод пришёл", "вывод пришел", "реально платит", "paying", "legit", "paid me", "получил выплату")
-NEG_NEAR_NO = ("не скам", "не развод", "не лохотрон", "not a scam", "not scam", "не обман")
+NEG_NEAR_NO = ("не скам", "не развод", "не лохотрон", "not a scam", "not scam", "не обман", "не пирамид", "не фейк", "без обмана", "без скама",
+               "без развода", "не обманем", "не обманываем", "не кидаем", "не кинем", "не мошенник", "нет обмана", "не заморажива", "no scam", "not a ponzi")
+# сильные признаки: прямо про невыплату или мошенничество; слабые («обман», «пирамида»…) в рекламных постах не считаем
+STRONG = ("не выводит", "не выводят", "не могу вывести", "не вывел", "не смог вывести", "не смогла вывести", "не платит", "не платят",
+          "не выплачивает", "не выплатил", "не вывод", "не получилось вывести", "not paying", "didn't pay", "can't withdraw", "cannot withdraw",
+          "withdrawal failed", "withdrawal blocked", "не приходят выплаты", "вывод заблокирован", "вывод недоступен", "не дают вывести",
+          "не дали вывести", "мошенник", "мошеннич", "кидалов", "rug pull", "rugpull", "honeypot", "wallet drain", "drainer", "fake airdrop")
+EXACT_RE = re.compile(r"(?<!\w)(?:скам(?:а|ом|у|е|ы)?|scam(?:s|mer)?|fraud)(?!\w)")
+
+
+def polarity(text: str, promo: bool = False) -> tuple[bool, bool]:
+    """(есть жалоба, есть подтверждение выплат). Отрицания вроде «не скам» убираем. Слабые слова («обман», «пирамида») жалобой
+    не считаем в рекламных постах: там их используют как ругательство для конкурентов или в описании игры."""
+    clean = text
+    for ph in NEG_NEAR_NO:
+        clean = clean.replace(ph, " ")
+    strong = any(w in clean for w in STRONG) or bool(EXACT_RE.search(clean))
+    weak = any(w in clean for w in NEG if w not in ("скам", "scam", "fraud"))  # эти три ищем только целым словом (EXACT_RE)
+    n = strong or (weak and not promo)
+    pt = clean
+    for w in NEG:
+        pt = pt.replace(w, " ")
+    return n, any(w in pt for w in POS)
+
+
+
 
 
 def mention_windows(text: str, name: str, host: str, width: int = 260, cap: int = 2500) -> str:
@@ -143,14 +168,7 @@ def classify_results(results: list[dict], name: str, host: str) -> dict:
             continue
         seen.add(url)
         used += 1
-        clean_text = text
-        for ph in NEG_NEAR_NO:
-            clean_text = clean_text.replace(ph, " ")
-        n = any(w in clean_text for w in NEG)
-        pos_text = clean_text
-        for w in NEG:  # «не платит» не должно считаться подтверждением выплат
-            pos_text = pos_text.replace(w, " ")
-        g = any(w in pos_text for w in POS)
+        n, g = polarity(text)
         neg += n
         pos += g
         tone = "neg" if n and not g else "pos" if g and not n else "mixed" if n and g else "neu"
@@ -255,31 +273,29 @@ PROMO_RE = re.compile(r"(?:ref|invite|start|[?&]id=|[?&]r=|реф|регистр
 
 
 def classify_posts(msgs: list[dict], needles) -> dict:
-    """msgs: [{"text","url","chan"}]. Жалобы считаем по тексту. Хвалебные посты с реф-ссылкой или призывом помечаем как возможную рекламу,
-    независимым подтверждением они не считаются."""
+    """msgs: [{"text","url","chan"}]. Тон считаем только по куску текста вокруг упоминания проекта: слова про обман где-то в
+    другом месте длинного поста жалобой на проект не являются. Рекламные посты (реф-ссылка, призыв) жалобой считаются только
+    при прямых словах про невыплату или мошенничество. Повторы одного текста в канале считаем один раз."""
     needles = [needles] if isinstance(needles, str) else list(needles)
     needles = [n.lower() for n in needles if n]
     rxs = [re.compile(re.escape(n)) if re.search(r"[./@]", n) else re.compile(r"(?<!\w)" + re.escape(n) + r"(?!\w)") for n in needles]
     neg = pos = promo = used = wd = 0
     src, seen = [], set()
     for m in msgs:
-        t = ((m.get("text") or "") + " " + (m.get("links") or "")).lower()
+        text = (m.get("text") or "").lower()
+        t = text + " " + (m.get("links") or "").lower()
         hit = next((mm for mm in (r.search(t) for r in rxs) if mm), None)
-        key = m.get("url") or (m.get("chan"), (m.get("text") or "")[:40])
-        if not hit or key in seen:
+        key = m.get("url") or (m.get("chan"), text[:40])
+        dup = (m.get("chan"), text[:120])
+        if not hit or key in seen or (text and dup in seen):
             continue
         seen.add(key)
+        seen.add(dup)
         used += 1
         wd += bool(WD_RE.search(t))
-        clean = t
-        for ph in NEG_NEAR_NO:
-            clean = clean.replace(ph, " ")
-        n = any(w in clean for w in NEG)
-        pt = clean
-        for w in NEG:
-            pt = pt.replace(w, " ")
-        g = any(w in pt for w in POS)
-        is_promo = bool(PROMO_RE.search((m.get("text") or "") + " " + (m.get("links") or "")))
+        window = t[max(0, hit.start() - 250): hit.end() + 250] if hit.start() < len(text) else text  # ссылка в кнопке: смотрим весь текст
+        is_promo = bool(PROMO_RE.search(t))
+        n, g = polarity(window, is_promo)
         tone = "neg" if n and not g else "promo" if is_promo and not n else "pos" if g and not n else "mixed" if n and g else "neu"
         neg += tone == "neg"
         pos += tone == "pos"
@@ -291,7 +307,7 @@ def classify_posts(msgs: list[dict], needles) -> dict:
             src.append({"url": m["url"], "title": (m.get("chan") or "Telegram") + ": " + raw[i:i + 110], "tone": tone})
     order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3, "promo": 4}
     src.sort(key=lambda x: order[x["tone"]])
-    return {"found": used, "neg": neg, "pos": pos, "promo": promo, "wd": wd, "sources": src[:5]}
+    return {"found": used, "neg": neg, "pos": pos, "promo": promo, "wd": wd, "sources": src[:5], "all": src[:80]}
 
 
 def _aliases(name: str, host: str) -> tuple[list[str], list[str]]:
@@ -422,6 +438,7 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
     web = dict(web) if web else {"verdict": "no_data", "summary": "", "scam_reports": 0, "positive_reports": 0, "sources": [],
                                   "checked": 0, "mode": "free"}
     web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd", "chans")}
+    web["tg_posts"]["list"] = tgp.get("all", [])
     web.pop("search_failed", None) if tgp["found"] else None
     web["scam_reports"] = min(20, web.get("scam_reports", 0) + tgp["neg"])
     web["positive_reports"] = min(20, web.get("positive_reports", 0) + tgp["pos"])
