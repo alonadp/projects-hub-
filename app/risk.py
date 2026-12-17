@@ -91,6 +91,14 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     elif web and web["verdict"] == "positive" and web.get("positive_reports", 0) >= 2:
         pts -= 8
         why.append(("независимые источники пишут, что проект платит", False))
+    # доказательства выплат и источники: реклама вместо независимых данных
+    tp = (web or {}).get("tg_posts") or {}
+    if tp.get("found", 0) >= 5 and tp.get("promo", 0) / tp["found"] >= 0.8 and tp.get("neg", 0) == 0:
+        pts += 8
+        why.append((f"про проект пишут почти только в рекламных постах ({tp['promo']} из {tp['found']})", True))
+    if web and (web.get("checked") or tp.get("found")) and not web.get("positive_reports") and web.get("verdict") != "negative":
+        pts += 6
+        why.append(("независимых подтверждений выплат не нашли", True))
     if tg and tg.get("scam"):
         pts += 55
         why.append(("Telegram сам пометил этот аккаунт как мошеннический (SCAM)", True))
