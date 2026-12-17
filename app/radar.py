@@ -18,6 +18,22 @@ SKIP_HOSTS = ("youtube.com", "youtu.be", "instagram.com", "twitter.com", "x.com"
 PROMO_RE = re.compile(r"(?i)(?:промо\s*-?\s*код|promo\s*-?\s*code|promocode|купон|coupon|код)\s*[:\-–—]?\s*[«\"'`]?\s*([A-Za-z0-9_\-]{4,20})\b")
 
 
+SENTENCE_RE = re.compile(r"(?i)обновлен|запущен|новый|новая|сегодня|доступн|!|\?")
+
+
+def _nice_name(name: str, url: str) -> str:
+    """Название из первой строки поста часто выходит фразой («Сегодня запущен новый проект…»): тогда берём имя из ссылки."""
+    if len(name) <= 28 and len(name.split()) <= 3 and not SENTENCE_RE.search(name):
+        return name
+    p = urlsplit(url)
+    h = (p.hostname or "").lower().removeprefix("www.")
+    if h in ("t.me", "telegram.me"):
+        h = p.path.strip("/").split("/")[0]
+        h = re.sub(r"(?i)_?bot$", "", h) or h
+        return h[:40]
+    return h.split(".")[0][:40] or name[:40]
+
+
 def _good_url(u: str) -> bool:
     p = urlsplit(u)
     h = (p.hostname or "").lower().removeprefix("www.")
@@ -70,9 +86,21 @@ async def run(limit: int | None = None) -> dict:
         shown.append({"url": c["url"], "chans": len(c["chans"]), "status": res["status"]})
         if res["status"] == "created":
             created += 1
+            pr = await db.q1("SELECT name, url FROM projects WHERE id=?", (res["pid"],))
+            nn = _nice_name(pr["name"], c["url"])
+            if nn != pr["name"]:
+                await db.run("UPDATE projects SET name=? WHERE id=?", (nn, res["pid"]))
+            await db.run("INSERT OR REPLACE INTO radar_pid(pid, chans, ts) VALUES(?,?,?)", (res["pid"], len(c["chans"]), now))
             await notify_admins_ingested(res)
     await collect_promos()
     return {"candidates": shown, "found": len(fresh), "created": created}
+
+
+async def queue() -> list[dict]:
+    """Кандидаты радара, ждущие решения."""
+    rows = await db.q("""SELECT p.id, p.name, p.category, p.short_desc, p.url, r.chans, r.ts FROM radar_pid r
+                         JOIN projects p ON p.id=r.pid WHERE p.status='pending' ORDER BY r.ts DESC, r.chans DESC LIMIT 50""")
+    return [dict(r) for r in rows]
 
 
 async def collect_promos(days: int = 14) -> int:

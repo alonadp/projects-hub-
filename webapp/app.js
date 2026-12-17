@@ -623,6 +623,19 @@ async function buy(kind, pid) {
   };
   if (tg && tg.openInvoice) tg.openInvoice(r.link, done); else openLink(r.link);
 }
+function radarBlock() {
+  if (!S.me || !S.me.is_admin) return '';
+  const R = S.radar;
+  const items = R ? R.items.map(i => `<div class="cb" style="margin:8px 0"><div class="ch"><b>${esc(i.name)}</b><span>каналов: ${i.chans}</span></div>
+      <div class="muted" style="font-size:12.5px;word-break:break-all">${esc(i.short_desc || '')}<br>${esc(i.url)}</div>
+      <div class="two" style="margin-top:8px"><button class="btn main" data-act="radarok" data-id="${i.id}">Одобрить</button><button class="btn" data-act="radarno" data-id="${i.id}">Отклонить</button></div></div>`).join('') : '';
+  const promos = R ? R.promos.map(p => `<div class="muted" style="margin:6px 0;font-size:12.5px"><b style="color:var(--text,#fff)">${esc(p.code)}</b> · ${esc(p.service || 'сервис не указан')} · каналов ${p.chans}<br><i>${esc(p.context)}</i></div>`).join('') : '';
+  return `<section class="card2"><div class="c2h"><b>Радар</b><span>${R ? R.channels + ' каналов в базе' : ''}</span></div>
+    <p class="muted" style="margin:0 0 10px">Ищет новые проекты и промокоды в постах каналов из базы.</p>
+    <button class="btn main block" data-act="radarrun">Найти новые проекты</button>
+    ${R ? (items || '<div class="muted" style="margin-top:10px">Кандидатов в очереди нет.</div>') : '<div class="muted" style="margin-top:10px">Загрузка…</div>'}
+    ${promos ? `<h3 class="ctitle" style="margin-top:14px">Промокоды</h3>${promos}` : ''}</section>`;
+}
 function profileView() {
   const P = S.profile;
   if (!P) return '<div class="title">Профиль</div><div class="empty">Загрузка…</div>';
@@ -647,6 +660,7 @@ function profileView() {
     <p class="muted" style="margin:0 0 10px">+${P.xp_rules.ref} XP за каждого, кто зайдёт по твоей ссылке.</p>
     <div class="reflink">${esc(link)}</div>
     <div class="two"><button class="btn main" data-act="share">${ic('send', 16)} Поделиться</button><button class="btn" data-act="copy">${ic('copy', 16)} Копировать</button></div></section>` : ''}
+  ${radarBlock()}
   ${P.my_projects.length ? `<h3 class="ctitle" style="margin-top:20px">Мои проекты</h3>${P.my_projects.map(card).join('')}` : ''}
   <section class="card2"><div class="c2h"><b>Как получать XP</b></div>
     <ul><li>Голос за проект: +${P.xp_rules.vote}</li><li>Отзыв «платит / не платит / скам»: +${P.xp_rules.verdict}</li><li>Комментарий: +${P.xp_rules.comment} (до 5 в сутки)</li>
@@ -676,7 +690,7 @@ async function loadTab(tab) {
   if (tab === 'fav') S.fav = (await api('/favorites')).items;
   if (tab === 'feed') S.feed = (await api('/feed')).items;
   if (tab === 'rating') S.board = await api('/leaderboard');
-  if (tab === 'profile') S.profile = await api('/profile');
+  if (tab === 'profile') { S.profile = await api('/profile'); if (S.me && S.me.is_admin) { try { S.radar = await api('/radar'); } catch (e) {} } }
 }
 
 /* ───────── действия ───────── */
@@ -691,6 +705,14 @@ const actions = {
   sort(el) { S.sort = el.dataset.key; hap(); render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },
   addproject: () => openSheet(),
+  async radarrun(el) {
+    el.disabled = true; el.textContent = 'Ищу…';
+    try { const r = await api('/radar/run', { method: 'POST' }); S.radar = await api('/radar'); toast(r.found ? `Найдено ${r.found}, в очереди ${r.created}` : 'Новых проектов пока нет'); }
+    catch (e) { toast(e.message); }
+    render();
+  },
+  async radarok(el) { try { await api(`/radar/${el.dataset.id}/approve`, { method: 'POST' }); S.radar = await api('/radar'); toast('Добавлено в каталог'); } catch (e) { toast(e.message); } render(); },
+  async radarno(el) { try { await api(`/radar/${el.dataset.id}/reject`, { method: 'POST' }); S.radar = await api('/radar'); } catch (e) { toast(e.message); } render(); },
   async qa(el) {
     hap(); S.quiz.a[el.dataset.k] = el.dataset.v;
     if (S.quiz.step < QUIZ.length - 1) { S.quiz.step++; render(); window.scrollTo(0, 0); return; }

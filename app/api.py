@@ -568,3 +568,39 @@ async def pay(body: PayIn, user=Depends(current_user)):
         prices=[LabeledPrice(label=name[:32], amount=price)],
     )
     return {"link": link, "stars": price}
+
+
+# ───────────── радар (только админ) ─────────────
+def _admin(user):
+    if not user["is_admin"]:
+        raise HTTPException(403, "Только для админа")
+
+
+@router.get("/radar")
+async def radar_list(user=Depends(current_user)):
+    from . import radar, tgindex
+    _admin(user)
+    promos = await db.q("SELECT code, service, url, context, chans, last_ts FROM promo_codes ORDER BY chans DESC, last_ts DESC LIMIT 30")
+    return {"items": await radar.queue(), "promos": [dict(r) for r in promos], "channels": await tgindex.count()}
+
+
+@router.post("/radar/run")
+async def radar_run(user=Depends(current_user)):
+    from . import radar
+    _admin(user)
+    res = await asyncio.wait_for(radar.run(), timeout=100)
+    return {"found": res["found"], "created": res["created"], "items": await radar.queue()}
+
+
+@router.post("/radar/{pid}/{action}")
+async def radar_decide(pid: int, action: str, user=Depends(current_user)):
+    _admin(user)
+    if action not in ("approve", "reject"):
+        raise HTTPException(400, "Неизвестное действие")
+    if not await db.q1("SELECT pid FROM radar_pid WHERE pid=?", (pid,)):
+        raise HTTPException(404, "Не из радара")
+    if action == "approve":
+        await approve_project(pid)
+    else:
+        await db.run("UPDATE projects SET status='rejected' WHERE id=?", (pid,))
+    return {"ok": True}
