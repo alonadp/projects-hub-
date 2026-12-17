@@ -211,7 +211,7 @@ def post_facts(text: str) -> dict:
     """Факты для паспорта проекта прямо из текста поста (правилами, без выдумок): минимальный вывод и вложения."""
     low = (text or "").lower()
     out = {}
-    m = re.search(r"(?:мин\w*\.?\s*)?(?:вывод|выплат\w*|withdraw\w*)\s*(?:от|from|:|—|-)?\s*(\$?\s?\d+(?:[.,]\d+)?\s?(?:\$|usd\w*|ton|тон|₽|руб\w*|грн|₴|stars?|звезд\w*)?)", low)
+    m = re.search(r"(?:мин\w*\.?\s*)?(?:вывод|выплат\w*|withdraw\w*)\s*(?:от|from|:|—|-)?\s*(\$?\s?\d+(?:[.,]\d+)?\s?(?:\$|€|usd\w*|eur\w*|евро|ton|тон|₽|руб\w*|грн|₴|stars?|звезд\w*)?)", low)
     if m and re.search(r"\d", m.group(1)) and re.search(r"[^\d.,\s]", m.group(1)):
         out["min_out"] = m.group(1).replace(" ", "").upper().replace("USDT", "USDT")[:20]
     if re.search(r"без\s+вложени|бесплатн\w+\s+(?:старт|регистрац)|без\s+депозит|no\s+deposit|free\s+to\s+(?:play|start)", low):

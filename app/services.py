@@ -47,6 +47,19 @@ def trust_score(up, down, paid, unpaid, scam, uptime, online, proofs=0, ext=None
     return score, level, flag
 
 
+def _auto_facts(r: dict, site: dict | None) -> dict:
+    """Если вручную не заполнено: берём из описания проекта и из разбора сайта (только то, что там прямо сказано)."""
+    from .ingest import post_facts
+    f = post_facts(f"{r['short_desc']} {r['description']}")
+    mw = (site or {}).get("min_withdrawal") if site else None
+    if not f.get("min_out") and isinstance(mw, dict) and mw.get("amount") is not None:
+        f["min_out"] = f"{mw['amount']} {mw.get('currency') or ''}".strip()
+    inv = (site or {}).get("needs_investment") if site else None
+    if not f.get("invest") and inv is not None:
+        f["invest"] = "small" if inv else "none"
+    return f
+
+
 def enrich(r: dict, uid: int) -> dict:
     # аптайм сглаживаем: одна случайная неудача не должна ронять оценку (вес «априорных» 5 проверок на 90%)
     n = r["checks_n"] or 0
@@ -85,7 +98,7 @@ def enrich(r: dict, uid: int) -> dict:
         "trust": score, "level": level, "flag": flag,
         "mine": r["submitted_by"] == uid,
         "verified": bool(r["verified"]), "proofs": r["proofs"],
-        "min_out": r["min_out"], "invest": r["invest"], "difficulty": r["difficulty"], "pay_speed": r["pay_speed"],
+        "min_out": r["min_out"] or _auto_facts(r, site).get("min_out", ""), "invest": r["invest"] or _auto_facts(r, site).get("invest", ""), "difficulty": r["difficulty"], "pay_speed": r["pay_speed"],
         "checked": r["checked"], "checked_at": r["checked_at"],
         "featured": r["featured_until"] > now, "featured_until": r["featured_until"],
         "has_owner": bool(r["owner_id"]), "is_owner": bool(r["owner_id"]) and r["owner_id"] == uid,

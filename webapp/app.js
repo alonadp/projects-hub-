@@ -272,13 +272,13 @@ function paintProject() {
         <button class="pill sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${ic(p.my_fav ? 'star' : 'staro', 20)}</button>
       </div>
     </section>
-    <div class="stats">
+    ${SIMPLE ? '' : `<div class="stats">
       <div><span class="sc ${p.level}">${p.trust}</span><small>Доверие · ${lvl}</small></div>
       <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
       <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
-    </div>
-    ${shotsHtml(p)}
+    </div>`}
     ${passportHtml(p)}
+    ${shotsHtml(p)}
     ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
     ${SIMPLE ? '' : riskHtml(p)}
     ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
@@ -301,19 +301,32 @@ let SIMPLE = true;
 const INV = { none: 'Не требуются', small: 'Небольшие', required: 'Нужны' };
 const DIFF = { low: 'Низкая', mid: 'Средняя', high: 'Высокая' };
 function passportHtml(p) {
-  const t = [['Минимальный вывод', p.min_out], ['Вложения', INV[p.invest]], ['Скорость выплат', p.pay_speed], ['Сложность', DIFF[p.difficulty]],
-    ['Проверка выплат', (p.proofs || p.paid) ? `Есть подтверждения: ${p.proofs + p.paid}` : '']].filter(x => x[1]);
-  const lines = (p.checked || '').split('\n').filter(Boolean);
-  if (!t.length && !lines.length) return '';
+  const NA = 'Не указано';
+  const pays = (p.proofs || 0) + (p.paid || 0);
+  const t = [['Минимальный вывод', p.min_out || NA], ['Вложения', INV[p.invest] || NA],
+    ['Проверка выплат', pays ? `Есть подтверждения: ${pays}` : 'Пока нет подтверждений'], ['Сложность', DIFF[p.difficulty] || NA]];
+  if (p.pay_speed) t.splice(2, 0, ['Скорость выплат', p.pay_speed]);
+  const auto = [];
+  if (p.online === 1) auto.push('Проект открывается и отвечает');
+  if (p.proofs) auto.push(`Выплаты подтверждены скриншотами: ${p.proofs}`);
+  if (p.paid) auto.push(`Люди отметили «платит»: ${p.paid}`);
+  const lines = [...(p.checked || '').split('\n').filter(Boolean), ...auto];
+  const bad = [];
+  if (p.scam) bad.push(`Отметок «скам»: ${p.scam}`);
+  if (p.unpaid) bad.push(`Отметок «не платит»: ${p.unpaid}`);
+  if (p.online === 0) bad.push('Проект сейчас не отвечает');
+  const st = p.flag || p.scam ? ['bad', 'Есть риск'] : p.verified ? ['good', 'Проверен'] : ['mid', 'Проверяется'];
   return `<section class="box pass">
-    ${t.length ? `<div class="ptiles">${t.map(([a, b]) => `<div><small>${esc(a)}</small><b>${esc(String(b))}</b></div>`).join('')}</div>` : ''}
-    ${lines.length ? `<h3 class="ctitle" style="margin:14px 0 6px">Что проверено</h3><ul class="rlist">${lines.map(x => `<li class="ok">✓ ${esc(x)}</li>`).join('')}</ul>` : ''}
-    ${p.checked_at ? `<div class="hint">Паспорт обновлён ${dateStr(p.checked_at)}</div>` : ''}</section>`;
+    <div class="rrow"><b style="font-size:17px">Паспорт проекта</b><span class="rsc ${st[0]}" style="font-size:13px">${st[1]}</span></div>
+    <div class="ptiles">${t.map(([a, b]) => `<div><small>${esc(a)}</small><b>${esc(String(b))}</b></div>`).join('')}</div>
+    <h3 class="ctitle" style="margin:16px 0 6px">Что проверено</h3>
+    ${lines.length || bad.length ? `<ul class="rlist">${lines.map(x => `<li class="ok">✓ ${esc(x)}</li>`).join('')}${bad.map(x => `<li class="bad">! ${esc(x)}</li>`).join('')}</ul>` : '<div class="muted">Пока ничего не проверено.</div>'}
+    <div class="hint">${p.checked_at ? `Паспорт обновлён ${dateStr(p.checked_at)}. ` : ''}Это подсказка, а не гарантия заработка.</div></section>`;
 }
 function shotsHtml(p) {
   const sh = p.shots || [];
-  if (!sh.length) return '';
-  return `<div class="shots">${sh.map((id, i) => `<img src="/api/shots/${id}/img" loading="lazy" alt="Скриншот ${i + 1}" data-act="shot" data-i="${i}">`).join('')}</div>`;
+  if (!sh.length) return S.me && S.me.is_admin ? `<div class="hint" style="margin:0 2px 12px">Скринов пока нет. Добавь: /shots ${p.id} и пришли фото боту.</div>` : '';
+  return `<h3 class="ctitle" style="margin:4px 2px 8px">Скриншоты</h3><div class="shots">${sh.map((id, i) => `<img src="/api/shots/${id}/img" loading="lazy" alt="Скриншот ${i + 1}" data-act="shot" data-i="${i}">`).join('')}</div>`;
 }
 const RISK_LBL = { low: 'низкий', mid: 'средний', high: 'высокий', unknown: 'мало данных' };
 function riskHtml(p) {
