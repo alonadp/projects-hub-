@@ -106,6 +106,8 @@ CREATE INDEX IF NOT EXISTS idx_scans_user ON scans(user_id, ts);
 CREATE TABLE IF NOT EXISTS blocklist(host TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS blocklist_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS link_checks(key TEXT PRIMARY KEY, url TEXT NOT NULL, data TEXT NOT NULL, ts INTEGER NOT NULL);   -- кэш проверок любых ссылок
+CREATE TABLE IF NOT EXISTS radar_seen(key TEXT PRIMARY KEY, ts INTEGER NOT NULL, mentions INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS promo_codes(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, service TEXT, url TEXT, context TEXT, first_ts INTEGER NOT NULL, last_ts INTEGER NOT NULL, chans INTEGER NOT NULL DEFAULT 1, src TEXT, UNIQUE(code, service));
 CREATE TABLE IF NOT EXISTS first_seen(key TEXT PRIMARY KEY, ts INTEGER NOT NULL);   -- когда проект впервые попал на проверку
 CREATE TABLE IF NOT EXISTS tg_watch(username TEXT PRIMARY KEY, title TEXT, subs INTEGER, status TEXT NOT NULL, added_ts INTEGER NOT NULL, err TEXT);   -- каналы, чьи посты копим для поиска
 CREATE TABLE IF NOT EXISTS tg_index(username TEXT NOT NULL, mid INTEGER NOT NULL, ts INTEGER NOT NULL, text TEXT, links TEXT, blob TEXT NOT NULL, PRIMARY KEY(username, mid));

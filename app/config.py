@@ -74,3 +74,8 @@ OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-chat").strip()
 AGENT = os.getenv("AGENT", "1") == "1"                     # 0 = выключить агента
 AGENT_STEPS = int(os.getenv("AGENT_STEPS", "8"))           # максимум обращений к инструментам за проверку
+
+# Радар: сам ищет новые проекты и промокоды в постах каналов из базы
+RADAR = os.getenv("RADAR", "1") == "1"
+RADAR_MIN_CHANS = int(os.getenv("RADAR_MIN_CHANS", "2"))     # в скольких разных каналах должен встретиться проект за 7 дней
+RADAR_PER_RUN = int(os.getenv("RADAR_PER_RUN", "5"))         # сколько новых проектов за заход отправлять в очередь модерации

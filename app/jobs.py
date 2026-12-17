@@ -202,6 +202,9 @@ async def run_scheduler(bot) -> None:
                     if config.WATCH_AUTO:
                         log.info("watch: added channels: %s", await tgindex.discover(userbot.CLIENT))
                     log.info("watch: new posts %d, in index %d", await tgindex.refresh_all(userbot.CLIENT), await tgindex.cleanup())
+                if config.RADAR and await tgindex.count():
+                    from . import radar
+                    log.info("radar: %s", await radar.run())
             except Exception:
                 log.exception("watch job failed")
             await asyncio.sleep(3 * 3600)

@@ -562,6 +562,41 @@ async def cmd_trace(m: Message, command: CommandObject):
         await m.answer(text[i:i + 3500])
 
 
+@router.message(Command("radar"))
+async def cmd_radar(m: Message):
+    """/radar — найти новые проекты в постах каналов из базы и отправить в очередь модерации"""
+    if not is_admin(m.from_user.id):
+        return
+    from . import radar, tgindex
+    chans = await tgindex.count()
+    if not chans:
+        return await m.answer("База каналов пустая, радару нечего читать. Добавь каналы: <code>/watch @канал</code> или <code>/discover 30 заработок бот</code>")
+    await m.answer(f"Ищу новые проекты в постах {chans} каналов за 7 дней…")
+    res = await radar.run()
+    if not res["found"]:
+        return await m.answer("Новых проектов, которые упоминают в нескольких каналах, пока нет. Чем больше каналов в базе, тем больше находок.")
+    lines = [f"• {e(c['url'])}: каналов {c['chans']}, {'в очереди' if c['status'] == 'created' else 'уже есть' if c['status'] == 'duplicate' else 'не похоже на проект'}" for c in res["candidates"]]
+    more = res["found"] - len(res["candidates"])
+    await m.answer(f"Нашла кандидатов: {res['found']}, отправила на модерацию: {res['created']}.\n" + "\n".join(lines) + (f"\n…ещё {more}, запусти /radar снова" if more > 0 else ""), disable_web_page_preview=True)
+
+
+@router.message(Command("promo"))
+async def cmd_promo(m: Message):
+    """/promo — промокоды, которые встретились в каналах из базы за две недели"""
+    if not is_admin(m.from_user.id):
+        return
+    from . import radar
+    await radar.collect_promos()
+    rows = await db.q("SELECT code, service, url, context, chans, last_ts FROM promo_codes ORDER BY chans DESC, last_ts DESC LIMIT 15")
+    if not rows:
+        return await m.answer("Промокодов пока не нашла. Они появляются, когда в каналах из базы пишут «промокод …».")
+    out = []
+    for r in rows:
+        age = max(0, (int(time.time()) - r["last_ts"]) // 86400)
+        out.append(f"<code>{e(r['code'])}</code> · {e(r['service'] or 'сервис не указан')} · каналов {r['chans']}, {age} дн. назад\n<i>{e(r['context'])}</i>")
+    await m.answer("🎟 Промокоды (проверь перед публикацией, они из чужих постов):\n\n" + "\n\n".join(out), disable_web_page_preview=True)
+
+
 @router.message(Command("watch"))
 async def cmd_watch(m: Message, command: CommandObject):
     """/watch @канал1 @канал2 … — копить посты каналов для анализа аппок (без вступления)"""
