@@ -173,7 +173,8 @@ function filtered() {
 }
 function catalogView() {
   return `
-  <header class="top"><h1>Проекты</h1><button class="add" data-act="addproject">${ic('plus', 14)} Добавить</button></header>
+  <header class="top"><h1>Radarapps</h1><button class="add" data-act="addproject">${ic('plus', 14)} Добавить</button></header>
+  <div class="motto"><b>Не трать время на мусор.</b><span>Здесь проверенные проекты. Меньше поиска, больше возможностей.</span></div>
   <button class="chk" data-act="checksheet">${ic('shield', 26)}<span><b>АНАЛИЗ ПРОЕКТА</b><small>Вставь ссылку на сайт или бота: что это, платит ли, что о ней пишут</small></span></button>
   <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект" value="${esc(S.q)}" autocomplete="off"></label>
