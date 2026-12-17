@@ -286,6 +286,23 @@ WD_RE = re.compile(r"вывод|вывел|вывес|выплат|платит|
 PROMO_RE = re.compile(r"(?:ref|invite|start|[?&]id=|[?&]r=|реф|регистрируй|переходи|жми|заходи|присоединяйся)", re.I)
 
 
+_SENT_RE = re.compile(r"[^.!?…\n]+[.!?…]*")
+_URL_RE = re.compile(r"https?://\S+|t\.me/\S+|@\w+")
+
+
+def _scope(text: str, pos: int) -> str:
+    """Предложение (или строка), где стоит упоминание проекта; если оно совсем короткое, добавляем следующее.
+    Так слова про обман из соседней новости в том же посте проекту не приписываются."""
+    sents = [(m.start(), m.end()) for m in _SENT_RE.finditer(text)]
+    for i, (a, b) in enumerate(sents):
+        if a <= pos < b or (pos < a):
+            seg = text[a:b]
+            if len(_URL_RE.sub("", seg).strip()) < 40 and i + 1 < len(sents):
+                seg += " " + text[sents[i + 1][0]:sents[i + 1][1]]
+            return seg
+    return text[max(0, pos - 120): pos + 120]
+
+
 def classify_posts(msgs: list[dict], needles) -> dict:
     """msgs: [{"text","url","chan"}]. Тон считаем только по куску текста вокруг упоминания проекта: слова про обман где-то в
     другом месте длинного поста жалобой на проект не являются. Рекламные посты (реф-ссылка, призыв) жалобой считаются только
@@ -312,9 +329,15 @@ def classify_posts(msgs: list[dict], needles) -> dict:
         if m.get("ts"):
             stamps.append(m["ts"])
         wd += bool(WD_RE.search(t))
-        window = t[max(0, hit.start() - 250): hit.end() + 250] if hit.start() < len(text) else text  # ссылка в кнопке: смотрим весь текст
         is_promo = bool(PROMO_RE.search(t))
-        n, g = polarity(window, is_promo)
+        if hit.start() >= len(text):  # проект указан только скрытой ссылкой или кнопкой: в коротком посте он и есть тема, в длинном лишь отсылка
+            n, g = polarity(text, is_promo) if len(text) < 300 else (False, False)
+        else:
+            seg = _scope(text, hit.start())
+            if len(_URL_RE.sub("", seg).strip()) < 12:  # в строке только ссылка или @имя: оценки проекта в ней нет
+                n = g = False
+            else:
+                n, g = polarity(seg, is_promo)
         tone = "neg" if n and not g else "promo" if is_promo and not n else "pos" if g and not n else "mixed" if n and g else "neu"
         neg += tone == "neg"
         pos += tone == "pos"
