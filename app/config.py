@@ -79,3 +79,7 @@ AGENT_STEPS = int(os.getenv("AGENT_STEPS", "8"))           # максимум о
 RADAR = os.getenv("RADAR", "1") == "1"
 RADAR_MIN_CHANS = int(os.getenv("RADAR_MIN_CHANS", "2"))     # в скольких разных каналах должен встретиться проект за 7 дней
 RADAR_PER_RUN = int(os.getenv("RADAR_PER_RUN", "5"))         # сколько новых проектов за заход отправлять в очередь модерации
+
+# Простой вид проекта: каталог, скрины, описание, ссылка, голоса, комментарии. Тяжёлые блоки анализа скрыты (SIMPLE_UI=0 вернёт их).
+SIMPLE_UI = os.getenv("SIMPLE_UI", "1") == "1"
+MAX_SHOTS = int(os.getenv("MAX_SHOTS", "8"))

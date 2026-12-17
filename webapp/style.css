@@ -267,3 +267,13 @@ i{font-style:normal}
 
 .chk{display:flex;align-items:center;gap:12px;width:100%;text-align:left;margin:0 0 12px;padding:14px 16px;border-radius:14px;background:var(--accent);color:var(--on-accent)}
 .chk svg{flex:none}.chk b{display:block;font:700 18px/1.1 var(--display);letter-spacing:.05em}.chk small{display:block;font-size:13px;opacity:.8;margin-top:2px}
+
+/* скриншоты проекта */
+.shots{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -2px 12px;padding:2px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.shots::-webkit-scrollbar{display:none}
+.shots img{flex:0 0 auto;height:300px;max-width:78vw;width:auto;object-fit:cover;border-radius:18px;scroll-snap-align:start;background:#14171a;border:1px solid rgba(255,255,255,.08);cursor:zoom-in}
+.lightbox{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.94);display:flex;align-items:center}
+.lbrow{display:flex;width:100%;height:100%;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.lbrow::-webkit-scrollbar{display:none}
+.lbrow img{flex:0 0 100%;width:100%;height:100%;object-fit:contain;scroll-snap-align:center}
+.lbx{position:absolute;top:max(14px,env(safe-area-inset-top));right:14px;width:40px;height:40px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:26px;line-height:1}

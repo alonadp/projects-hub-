@@ -87,6 +87,7 @@ async def me(user=Depends(current_user)):
         "user": {**user, "pro": row["pro_until"] > time.time(), **social.level_info(row["xp"])},
         "quiz": quiz,  # None — ещё не проходил: приложение покажет вопросы
         "bot": config.BOT_USERNAME,
+        "simple": config.SIMPLE_UI,
         "categories": [{"key": k, "name": n, "emoji": em} for k, n, em in config.CATEGORIES],
     }
 
@@ -462,6 +463,18 @@ async def proofs(pid: int, user=Depends(current_user)):
         """SELECT r.id, r.note, r.created_at, u.first_name, u.username FROM proofs r JOIN users u ON u.id=r.user_id
            WHERE r.project_id=? AND r.status='approved' ORDER BY r.created_at DESC LIMIT 12""", (pid,))
     return {"items": rows}
+
+
+SHOT_DIR = os.path.join(os.path.dirname(config.DB_PATH) or ".", "shots")
+
+
+@router.get("/shots/{sid}/img")
+async def shot_img(sid: int):
+    r = await db.q1("SELECT s.file FROM project_shots s JOIN projects p ON p.id=s.project_id WHERE s.id=? AND p.status='approved'", (sid,))
+    path = os.path.join(SHOT_DIR, r["file"]) if r and r["file"] else ""
+    if not path or not os.path.isfile(path):
+        raise HTTPException(404, "Нет изображения")
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/proofs/{rid}/img")

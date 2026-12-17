@@ -1,6 +1,7 @@
 import asyncio
 import html
 import logging
+import os
 import time
 
 from aiogram import Bot, Dispatcher, F, Router
@@ -491,7 +492,7 @@ async def cmd_backup(m: Message):
 
 @router.message(Command("analyze"))
 async def cmd_analyze(m: Message, command: CommandObject):
-    """/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети и сохранить заявленные условия"""
+    """/shots id — добавить скрины проекту (потом присылай фото)\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети и сохранить заявленные условия"""
     if not is_admin(m.from_user.id):
         return
     arg = (command.args or "").strip()
@@ -876,6 +877,65 @@ async def cmd_admin(m: Message):
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
 
 
+# ───────────── скриншоты проектов ─────────────
+SHOT_DIR = os.path.join(os.path.dirname(config.DB_PATH) or ".", "shots")
+LAST_PROJECT: dict[int, tuple[int, float]] = {}   # админ → (проект, когда)
+GROUPS: dict[str, "asyncio.Future"] = {}           # альбом → проект (подписи нет у всех фото сразу)
+
+
+def _group(mgid: str):
+    return GROUPS.setdefault(mgid, asyncio.get_event_loop().create_future())
+
+
+async def attach_photo(m: Message, pid: int) -> str:
+    """Сохраняет самое большое фото сообщения как скриншот проекта. → текст ответа."""
+    n = (await db.q1("SELECT COUNT(*) n FROM project_shots WHERE project_id=?", (pid,)))["n"]
+    p = await db.q1("SELECT name FROM projects WHERE id=?", (pid,))
+    if not p:
+        return ""
+    if n >= config.MAX_SHOTS:
+        return f"У «{p['name']}» уже {n} скринов, это максимум."
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    sid = await db.run("INSERT INTO project_shots(project_id, file, created_at) VALUES(?,?,?)", (pid, "", int(time.time())))
+    fname = f"{sid}.jpg"
+    try:
+        await bot.download(m.photo[-1], destination=os.path.join(SHOT_DIR, fname))
+    except Exception:
+        log.exception("download shot")
+        await db.run("DELETE FROM project_shots WHERE id=?", (sid,))
+        return "Не получилось скачать фото, пришли ещё раз."
+    await db.run("UPDATE project_shots SET file=? WHERE id=?", (fname, sid))
+    return f"📷 Скрин {n + 1}/{config.MAX_SHOTS} добавлен к «{p['name']}»"
+
+
+def _remember(uid: int, pid: int, mgid: str | None) -> None:
+    LAST_PROJECT[uid] = (pid, time.time())
+    if mgid:
+        fut = _group(mgid)
+        if not fut.done():
+            fut.set_result(pid)
+
+
+@router.message(Command("shots"))
+async def cmd_shots(m: Message, command: CommandObject):
+    """/shots <id> — следующие присланные фото станут скринами этого проекта; /shots <id> clear — удалить все"""
+    if not is_admin(m.from_user.id):
+        return
+    a = (command.args or "").split()
+    if not a or not a[0].isdigit():
+        return await m.answer("Формат: <code>/shots 12</code>, потом присылай фото. Удалить все скрины: <code>/shots 12 clear</code>")
+    pid = int(a[0])
+    p = await db.q1("SELECT name FROM projects WHERE id=?", (pid,))
+    if not p:
+        return await m.answer("Нет такого проекта.")
+    if len(a) > 1 and a[1] == "clear":
+        await db.run("DELETE FROM project_shots WHERE project_id=?", (pid,))
+        return await m.answer("Скрины удалены.")
+    LAST_PROJECT[m.from_user.id] = (pid, time.time())
+    n = (await db.q1("SELECT COUNT(*) n FROM project_shots WHERE project_id=?", (pid,)))["n"]
+    await m.answer(f"Ок, «{e(p['name'])}» (скринов: {n}). Присылай фото, они добавятся к этому проекту.")
+
+
 @router.message((F.text | F.caption) & (F.chat.type == "private"))
 async def on_admin_post(m: Message):
     """Админ переслал пост или прислал текст: разбираем и присылаем карточку на проверку."""
@@ -902,6 +962,19 @@ async def on_admin_post(m: Message):
         return await m.answer("Жду одну ссылку для проекта (или /cancel).")
     await bot.send_chat_action(m.chat.id, "typing")
     res = await ingest.ingest(m.text or m.caption or "", msg_urls(m), "переслано тобой")
+    if res["status"] in ("created", "duplicate"):
+        pid = res.get("pid")
+        if not pid and res["status"] == "duplicate":
+            key = ingest.url_key(res["project"]["url"])
+            for r in await db.q("SELECT id, url FROM projects WHERE status IN ('approved','pending')"):
+                if ingest.url_key(r["url"]) == key:
+                    pid = r["id"]
+        if pid:
+            _remember(m.from_user.id, pid, m.media_group_id)
+            if m.photo:
+                note = await attach_photo(m, pid)
+                if note:
+                    await m.answer(note)
     if res["status"] == "created":
         await notify_admins_ingested(res)
     elif res["status"] == "duplicate":
@@ -917,6 +990,24 @@ async def on_admin_post(m: Message):
 @router.message(F.chat.type == "private", ~F.text, ~F.caption)
 async def on_admin_nontext(m: Message):
     """Переслали картинку/файл без подписи: сказать, что делать, а не молчать."""
+    if is_admin(m.from_user.id) and not m.from_user.is_bot and m.photo:
+        pid = None
+        if m.media_group_id:  # альбом: проект определяется по сообщению с подписью
+            try:
+                pid = await asyncio.wait_for(asyncio.shield(_group(m.media_group_id)), timeout=60)
+            except asyncio.TimeoutError:
+                pid = None
+        if not pid:
+            last = LAST_PROJECT.get(m.from_user.id)
+            if last and time.time() - last[1] < 1800:
+                pid = last[0]
+        if pid:
+            LAST_PROJECT[m.from_user.id] = (pid, time.time())
+            note = await attach_photo(m, pid)
+            if note and not m.media_group_id:
+                await m.answer(note)
+            return
+        return await m.answer("К какому проекту это фото? Сначала <code>/shots id</code> (id в карточке) или перешли пост с подписью и ссылкой.")
     if is_admin(m.from_user.id) and not m.from_user.is_bot and (m.photo or m.video or m.document or m.animation):
         urls = msg_urls(m)
         await m.answer("У поста нет текста, разбирать нечего." + (f" Ссылки в кнопках: {len(urls)}. Пришли текст с названием." if urls else

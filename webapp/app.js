@@ -271,9 +271,10 @@ function paintProject() {
       <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
       <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
     </div>
-    ${riskHtml(p)}
-    ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
+    ${shotsHtml(p)}
     ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
+    ${SIMPLE ? '' : riskHtml(p)}
+    ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
     <div class="box">
       <div class="rrow"><span>Нравится проект?</span><div class="votes">
         <button class="${p.my_vote === 1 ? 'on up' : ''}" data-act="vote" data-v="1">${ic('up', 18)} ${p.up}</button>
@@ -283,11 +284,17 @@ function paintProject() {
         <div class="bar">${seg(p.paid, 'var(--good)')}${seg(p.unpaid, 'var(--mid)')}${seg(p.scam, 'var(--bad)')}</div></div>
       <div class="hint">Голосуй, только если пробовал сам. Повторное нажатие снимает голос.</div>
     </div>
-    ${extHtml(p)}
-    ${siteHtml(p)}
-    ${earnHtml(p)}
+    ${SIMPLE ? '' : extHtml(p)}
+    ${SIMPLE ? '' : siteHtml(p)}
+    ${SIMPLE ? '' : earnHtml(p)}
     ${proofsHtml(p)}
     ${ownerHtml(p)}`;
+}
+let SIMPLE = true;
+function shotsHtml(p) {
+  const sh = p.shots || [];
+  if (!sh.length) return '';
+  return `<div class="shots">${sh.map((id, i) => `<img src="/api/shots/${id}/img" loading="lazy" alt="Скриншот ${i + 1}" data-act="shot" data-i="${i}">`).join('')}</div>`;
 }
 const RISK_LBL = { low: 'низкий', mid: 'средний', high: 'высокий', unknown: 'мало данных' };
 function riskHtml(p) {
@@ -705,6 +712,14 @@ const actions = {
   sort(el) { S.sort = el.dataset.key; hap(); render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },
   addproject: () => openSheet(),
+  shot(el) {
+    const sh = (S.project && S.project.shots) || [];
+    const box = document.createElement('div'); box.className = 'lightbox';
+    box.innerHTML = `<div class="lbrow">${sh.map(id => `<img src="/api/shots/${id}/img" alt="">`).join('')}</div><button class="lbx" aria-label="Закрыть">×</button>`;
+    box.addEventListener('click', ev => { if (ev.target.tagName !== 'IMG') box.remove(); });
+    document.body.appendChild(box);
+    const row = box.firstChild; row.scrollLeft = (+el.dataset.i) * row.clientWidth;
+  },
   async radarrun(el) {
     el.disabled = true; el.textContent = 'Ищу…';
     try { const r = await api('/radar/run', { method: 'POST' }); S.radar = await api('/radar'); toast(r.found ? `Найдено ${r.found}, в очереди ${r.created}` : 'Новых проектов пока нет'); }
@@ -834,7 +849,7 @@ const me0Quiz = () => !S.quiz;
 (async function boot() {
   try {
     const me = await api('/me');
-    S.me = me.user; S.cats = me.categories; S.me_bot = me.bot;
+    S.me = me.user; S.cats = me.categories; S.me_bot = me.bot; SIMPLE = me.simple !== false;
     if (!me.quiz) S.quiz = { step: 0, a: {} };  // первый вход: сначала вопросы
   } catch (e) {
     $('#tabs').hidden = true;

@@ -132,6 +132,7 @@ async def get_project(pid: int, uid: int) -> dict | None:
         return None
     p = enrich(rows[0], uid)
     p["earn"] = await earn_stats(pid, uid)
+    p["shots"] = [r["id"] for r in await db.q("SELECT id FROM project_shots WHERE project_id=? ORDER BY id", (pid,))]
     return p
 
 
