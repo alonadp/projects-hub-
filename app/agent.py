@@ -137,7 +137,7 @@ class Run:
             try:
                 if self.tg_pub < 2:  # официальный поиск по всем постам: бесплатных запросов мало
                     self.tg_pub += 1
-                    for t_, l_, u_, i_, _c in await webintel._public_posts(client, q):
+                    for t_, l_, u_, i_, _c, _d in await webintel._public_posts(client, q):
                         add(t_, l_, u_, i_)
             except Exception:
                 log.info("public posts unavailable")

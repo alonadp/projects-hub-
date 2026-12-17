@@ -116,12 +116,18 @@ async def _collect(url: str, key: str, name: str) -> dict:
         t2 = await webintel.tg_stats(webintel.tg_username(url, ""))
         tg = t2 if isinstance(t2, dict) else None
     web = webintel.merge_tg(web, tgp if isinstance(tgp, dict) else None)
+    fkey = subject
+    row = await db.q1("SELECT ts FROM first_seen WHERE key=?", (fkey,))
+    await db.run("INSERT OR IGNORE INTO first_seen(key, ts) VALUES(?,?)", (fkey, now))
+    if web is not None:
+        web = {**web, "first_seen": row["ts"] if row else now}
     ext = {"web": web, "tg": tg, "ts": now} if (web or tg) else None
     rk = risk.compute(up=0, down=0, paid=0, unpaid=0, scam=0, proofs=0, uptime=None, online=(1 if text else None), verified=False,
                       url=url, domain_created=created, ssl_state=ssl_state, ext=ext, now=now, open_data=True,
                       page=(site or {}).get("page"), bl=bl)
     st = status_of(rk["level"], web, rk["score"], bl)
-    if rk["level"] == "low" and st == "unknown" and is_tg and not (tg and (tg.get("verified") or (tg.get("age_days") or 0) >= 365)):
+    if rk["level"] == "low" and st == "unknown" and is_tg and not (tg and (tg.get("verified") or (tg.get("age_days") or 0) >= 365)) \
+            and not (web and (web.get("tg_posts") or {}).get("earliest") and now - web["tg_posts"]["earliest"] >= 180 * 86400):
         rk = {**rk, "level": "unknown"}  # у бота нет домена и истории: «низкий риск» без доказательств был бы обманом
     return {
         "url": url, "key": key, "name": name, "risk": rk, "domain": risk.domain_info(url, created, now), "ssl_state": ssl_state,

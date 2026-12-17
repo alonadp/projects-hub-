@@ -294,7 +294,7 @@ def classify_posts(msgs: list[dict], needles) -> dict:
     needles = [n.lower() for n in needles if n]
     rxs = [re.compile(re.escape(n)) if re.search(r"[./@]", n) else re.compile(r"(?<!\w)" + re.escape(n) + r"(?!\w)") for n in needles]
     neg = pos = promo = used = wd = 0
-    src, seen = [], set()
+    src, seen, stamps = [], set(), []
     for m in msgs:
         text = (m.get("text") or "").lower()
         t = text + " " + (m.get("links") or "").lower()
@@ -306,6 +306,8 @@ def classify_posts(msgs: list[dict], needles) -> dict:
         seen.add(key)
         seen.add(dup)
         used += 1
+        if m.get("ts"):
+            stamps.append(m["ts"])
         wd += bool(WD_RE.search(t))
         window = t[max(0, hit.start() - 250): hit.end() + 250] if hit.start() < len(text) else text  # ссылка в кнопке: смотрим весь текст
         is_promo = bool(PROMO_RE.search(t))
@@ -321,7 +323,8 @@ def classify_posts(msgs: list[dict], needles) -> dict:
             src.append({"url": m["url"], "title": (m.get("chan") or "Telegram") + ": " + raw[i:i + 110], "tone": tone})
     order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3, "promo": 4}
     src.sort(key=lambda x: order[x["tone"]])
-    return {"found": used, "neg": neg, "pos": pos, "promo": promo, "wd": wd, "sources": src[:5], "all": src[:80]}
+    return {"found": used, "neg": neg, "pos": pos, "promo": promo, "wd": wd, "sources": src[:5], "all": src[:80],
+            "earliest": min(stamps) if stamps else 0, "latest": max(stamps) if stamps else 0}
 
 
 def _aliases(name: str, host: str, extra: list[str] | None = None) -> tuple[list[str], list[str]]:
@@ -367,7 +370,8 @@ async def _public_posts(client, q: str) -> list[tuple]:
             rm = getattr(m, "reply_markup", None)
             for row in getattr(rm, "rows", []) or []:
                 links += [getattr(b, "url", "") or "" for b in row.buttons]
-            out.append((getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chats.get(cid), "username", None), m.id, cid))
+            d = getattr(m, "date", None)
+            out.append((getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chats.get(cid), "username", None), m.id, cid, int(d.timestamp()) if d else 0))
         try:  # следующая страница: нужен курсор из последнего сообщения
             last = msgs[-1]
             ch = chats[last.peer_id.channel_id]
@@ -417,7 +421,7 @@ async def tg_posts(name: str, host: str, extra: list[str] | None = None) -> dict
         log.exception("tgindex search")
     seen.update((m["chan"], m["url"]) for m in msgs)
 
-    def add(text, links, user, mid, cid):
+    def add(text, links, user, mid, cid, ts=0):
         key = (cid, mid)
         if key in seen:
             return
@@ -425,7 +429,7 @@ async def tg_posts(name: str, host: str, extra: list[str] | None = None) -> dict
         if not text and not links:
             return
         u = f"https://t.me/{user}/{mid}" if user else ""
-        msgs.append({"text": text, "links": links, "url": u, "chan": f"@{user}" if user else ""})
+        msgs.append({"text": text, "links": links, "url": u, "chan": f"@{user}" if user else "", "ts": ts})
 
     if client:
         mention_q = [q for q in needles if re.search(r"[./@]", q)][:2] or needles[:1]
@@ -434,8 +438,8 @@ async def tg_posts(name: str, host: str, extra: list[str] | None = None) -> dict
             for qi, q in enumerate((mention_q + topic_q)[:9]):
                 # 1) поиск по публичным постам всего Telegram (бесплатных запросов в день мало)
                 try:
-                    for t_, l_, u_, i_, c_ in (await _public_posts(client, q) if qi < 4 else []):
-                        add(t_, l_, u_, i_, c_)
+                    for t_, l_, u_, i_, c_, d_ in (await _public_posts(client, q) if qi < 4 else []):
+                        add(t_, l_, u_, i_, c_, d_)
                 except Exception:
                     log.info("public posts search unavailable", exc_info=True)
                 # 2) глобальный поиск по чатам и каналам, где состоит вход
@@ -443,7 +447,8 @@ async def tg_posts(name: str, host: str, extra: list[str] | None = None) -> dict
                     links = [getattr(e, "url", "") or "" for e in (getattr(m, "entities", None) or [])]
                     links += [getattr(b, "url", "") or "" for b in (getattr(m, "buttons", None) or [])] if getattr(m, "buttons", None) else []
                     chat = getattr(m, "chat", None)
-                    add(getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chat, "username", None), m.id, getattr(chat, "id", 0))
+                    add(getattr(m, "message", "") or "", " ".join(x for x in links if x), getattr(chat, "username", None), m.id, getattr(chat, "id", 0),
+                        int(m.date.timestamp()) if getattr(m, "date", None) else 0)
                 await asyncio.sleep(0.7)
         except Exception:
             log.warning("telegram search failed", exc_info=True)
@@ -465,7 +470,7 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
         return web
     web = dict(web) if web else {"verdict": "no_data", "summary": "", "scam_reports": 0, "positive_reports": 0, "sources": [],
                                   "checked": 0, "mode": "free"}
-    web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd", "chans")}
+    web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd", "chans", "earliest", "latest")}
     web["tg_posts"]["list"] = tgp.get("all", [])
     if web.get("mode") == "agent":  # вывод и счётчики уже сделал агент; свои подсчёты по словам лишь показываем списком
         return web

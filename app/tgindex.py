@@ -164,12 +164,12 @@ async def search(needles: list[str], limit: int = 500) -> list[dict]:
         if not n:
             continue
         esc = n.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        for r in await db.q("SELECT username, mid, text, links FROM tg_index WHERE blob LIKE ? ESCAPE '\\' ORDER BY ts DESC LIMIT ?", (f"%{esc}%", limit)):
+        for r in await db.q("SELECT username, mid, ts, text, links FROM tg_index WHERE blob LIKE ? ESCAPE '\\' ORDER BY ts DESC LIMIT ?", (f"%{esc}%", limit)):
             k = (r["username"], r["mid"])
             if k in seen:
                 continue
             seen.add(k)
-            out.append({"text": r["text"] or "", "links": r["links"] or "", "url": f"https://t.me/{r['username']}/{r['mid']}", "chan": f"@{r['username']}"})
+            out.append({"text": r["text"] or "", "links": r["links"] or "", "url": f"https://t.me/{r['username']}/{r['mid']}", "chan": f"@{r['username']}", "ts": r["ts"]})
     return out
 
 

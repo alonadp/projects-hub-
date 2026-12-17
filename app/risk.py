@@ -139,6 +139,33 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
         elif url.startswith("http://"):
             pts += 10
             why.append(("сайт без HTTPS", True))
+    # нет сайта: возраст бота узнать нельзя, поэтому смотрим на косвенные признаки: самые ранние упоминания, возраст канала, нашу историю
+    if not is_web(url):
+        em = tp.get("earliest") or 0
+        if em:
+            age = (now - em) // DAY
+            if age >= 365:
+                pts -= 8
+                why.append((f"первые найденные упоминания больше года назад ({age_text(age)})", False))
+            elif age >= 180:
+                pts -= 4
+                why.append(("упоминания есть больше полугода", False))
+            elif age < 30:
+                pts += 8
+                why.append(("все упоминания свежие, старой истории нет: проект выглядит новым", True))
+            else:
+                pts += 3
+                why.append((f"упоминаниям всего {age_text(age)}", True))
+        elif web and (tp or web.get("checked")):
+            pts += 6
+            why.append(("не нашли ни одного упоминания с датой: у проекта нет видимой истории", True))
+        if tg and (tg.get("age_days") or 0) >= 365:
+            pts -= 5
+            why.append((f"Telegram-каналу проекта {age_text(tg['age_days'])}", False))
+        fs = (web or {}).get("first_seen")
+        if fs and (now - fs) // DAY >= 30:
+            pts -= 3
+            why.append((f"проект в нашей базе уже {age_text((now - fs) // DAY)}", False))
     from . import pageintel
     for t, bad_, p_ in pageintel.page_signals(page):  # сайт или описание Telegram-бота
         pts += p_
