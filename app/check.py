@@ -170,7 +170,7 @@ def to_text(r: dict) -> str:
     from html import escape as e
     rk = r["risk"]
     icon = {"confirmed": "🟢", "warning": "🟡", "serious": "🔴", "unknown": "⚪️"}[r["status"]]
-    lines = [f"🛡 <b>Анализ аппки</b>", f"<b>{e(r['key'])}</b>", "", f"{icon} <b>{r['status_text']}</b>"]
+    lines = [f"🛡 <b>Анализ проекта</b>", f"<b>{e(r['key'])}</b>", "", f"{icon} <b>{r['status_text']}</b>"]
     lines.append(f"Риск: {'?' if rk['level'] == 'unknown' else str(rk['score']) + '/100'}")
     d = r.get("domain")
     if d:
