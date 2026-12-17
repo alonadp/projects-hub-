@@ -129,7 +129,9 @@ CREATE TABLE IF NOT EXISTS payments(
 MIGRATIONS = {
     "users": [("xp", "INTEGER NOT NULL DEFAULT 0"), ("pro_until", "INTEGER NOT NULL DEFAULT 0"),
               ("ref_by", "INTEGER"), ("refs", "INTEGER NOT NULL DEFAULT 0"), ("quiz", "TEXT NOT NULL DEFAULT ''")],
-    "projects": [("owner_id", "INTEGER"), ("verified", "INTEGER NOT NULL DEFAULT 0"),
+    "projects": [("min_out", "TEXT NOT NULL DEFAULT ''"), ("invest", "TEXT NOT NULL DEFAULT ''"), ("difficulty", "TEXT NOT NULL DEFAULT ''"),
+                 ("pay_speed", "TEXT NOT NULL DEFAULT ''"), ("checked", "TEXT NOT NULL DEFAULT ''"), ("checked_at", "INTEGER NOT NULL DEFAULT 0"),
+                 ("owner_id", "INTEGER"), ("verified", "INTEGER NOT NULL DEFAULT 0"),
                  ("featured_until", "INTEGER NOT NULL DEFAULT 0"),
                  ("verify_requested", "INTEGER NOT NULL DEFAULT 0"),
                  ("ref_orig", "TEXT NOT NULL DEFAULT ''"),

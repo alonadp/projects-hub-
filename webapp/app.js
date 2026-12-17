@@ -14,7 +14,7 @@ const hap = () => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOcc
 
 const S = {
   tab: 'catalog', me: null, cats: [],
-  cat: 'all', sort: 'trust', q: '',
+  cat: 'all', sort: 'trust', q: '', flt: {},
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null,
@@ -165,6 +165,9 @@ function filtered() {
   const q = S.q.trim().toLowerCase();
   return (S.items || [])
     .filter(p => S.cat === 'all' || p.category === S.cat)
+    .filter(p => !S.flt.none || p.invest === 'none')
+    .filter(p => !S.flt.paid || p.proofs > 0 || p.paid > 0)
+    .filter(p => !S.flt.fast || /быстр|мгнов|instant|минут/i.test(p.pay_speed || ''))
     .filter(p => !q || p.name.toLowerCase().includes(q) || p.short_desc.toLowerCase().includes(q))
     .sort(sorters[S.sort]);
 }
@@ -177,6 +180,9 @@ function catalogView() {
   <div class="chips">
     <button class="chip ${S.cat === 'all' ? 'on' : ''}" data-act="cat" data-key="all">Все</button>
     ${S.cats.map(c => `<button class="chip ${S.cat === c.key ? 'on' : ''}" data-act="cat" data-key="${c.key}">${ic(c.key, 15)} ${esc(c.name)}</button>`).join('')}
+  </div>
+  <div class="chips">
+    ${[['none', 'Без вложений'], ['paid', 'Есть выплаты'], ['fast', 'Быстрый вывод']].map(([k, n]) => `<button class="chip ${S.flt[k] ? 'on' : ''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
   </div>
   <div class="sorts">
     ${SORTS.map(([k, n]) => `<button class="${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
@@ -272,6 +278,7 @@ function paintProject() {
       <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
     </div>
     ${shotsHtml(p)}
+    ${passportHtml(p)}
     ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
     ${SIMPLE ? '' : riskHtml(p)}
     ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
@@ -291,6 +298,18 @@ function paintProject() {
     ${ownerHtml(p)}`;
 }
 let SIMPLE = true;
+const INV = { none: 'Не требуются', small: 'Небольшие', required: 'Нужны' };
+const DIFF = { low: 'Низкая', mid: 'Средняя', high: 'Высокая' };
+function passportHtml(p) {
+  const t = [['Минимальный вывод', p.min_out], ['Вложения', INV[p.invest]], ['Скорость выплат', p.pay_speed], ['Сложность', DIFF[p.difficulty]],
+    ['Проверка выплат', (p.proofs || p.paid) ? `Есть подтверждения: ${p.proofs + p.paid}` : '']].filter(x => x[1]);
+  const lines = (p.checked || '').split('\n').filter(Boolean);
+  if (!t.length && !lines.length) return '';
+  return `<section class="box pass">
+    ${t.length ? `<div class="ptiles">${t.map(([a, b]) => `<div><small>${esc(a)}</small><b>${esc(String(b))}</b></div>`).join('')}</div>` : ''}
+    ${lines.length ? `<h3 class="ctitle" style="margin:14px 0 6px">Что проверено</h3><ul class="rlist">${lines.map(x => `<li class="ok">✓ ${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${p.checked_at ? `<div class="hint">Паспорт обновлён ${dateStr(p.checked_at)}</div>` : ''}</section>`;
+}
 function shotsHtml(p) {
   const sh = p.shots || [];
   if (!sh.length) return '';
@@ -708,6 +727,7 @@ const actions = {
   },
   open: (el) => openProject(+el.dataset.id),
   back: () => closeProject(),
+  flt(el) { S.flt[el.dataset.key] = !S.flt[el.dataset.key]; hap(); render(); },
   cat(el) { S.cat = el.dataset.key; hap(); render(); },
   sort(el) { S.sort = el.dataset.key; hap(); render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },

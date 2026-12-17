@@ -492,7 +492,7 @@ async def cmd_backup(m: Message):
 
 @router.message(Command("analyze"))
 async def cmd_analyze(m: Message, command: CommandObject):
-    """/shots id — добавить скрины проекту (потом присылай фото)\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети и сохранить заявленные условия"""
+    """/fact id вывод|вложения|сложность|скорость|чек … — паспорт проекта\n/shots id — добавить скрины проекту (потом присылай фото)\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети и сохранить заявленные условия"""
     if not is_admin(m.from_user.id):
         return
     arg = (command.args or "").strip()
@@ -914,6 +914,51 @@ def _remember(uid: int, pid: int, mgid: str | None) -> None:
         fut = _group(mgid)
         if not fut.done():
             fut.set_result(pid)
+
+
+FACT_FIELDS = {"вывод": "min_out", "вложения": "invest", "сложность": "difficulty", "скорость": "pay_speed", "чек": "checked"}
+INVEST_MAP = {"нет": "none", "без": "none", "немного": "small", "мало": "small", "нужны": "required", "да": "required"}
+DIFF_MAP = {"низкая": "low", "легко": "low", "средняя": "mid", "высокая": "high", "сложно": "high"}
+
+
+@router.message(Command("fact"))
+async def cmd_fact(m: Message, command: CommandObject):
+    """/fact id вывод $0.10 · вложения нет|немного|нужны · сложность низкая|средняя|высокая · скорость мгновенно · чек Регистрация работает"""
+    if not is_admin(m.from_user.id):
+        return
+    a = (command.args or "").split(None, 2)
+    help_ = ("Формат: <code>/fact 12 вывод $0.10</code>\n<code>/fact 12 вложения нет</code> (нет / немного / нужны)\n<code>/fact 12 сложность низкая</code> (низкая / средняя / высокая)\n"
+             "<code>/fact 12 скорость мгновенно</code>\n<code>/fact 12 чек Регистрация работает</code>: строка в «Что проверено» (добавляется)\n"
+             "<code>/fact 12 чек очистить</code> · <code>/fact 12</code>: показать паспорт")
+    if not a or not a[0].isdigit():
+        return await m.answer(help_)
+    pid = int(a[0])
+    p = await db.q1("SELECT * FROM projects WHERE id=?", (pid,))
+    if not p:
+        return await m.answer("Нет такого проекта.")
+    if len(a) < 3:
+        return await m.answer(f"<b>{e(p['name'])}</b>\nвывод: {e(p['min_out'] or '—')}\nвложения: {e(p['invest'] or '—')}\nсложность: {e(p['difficulty'] or '—')}\n"
+                              f"скорость: {e(p['pay_speed'] or '—')}\nпроверено:\n{e(p['checked'] or '—')}\n\n" + help_)
+    field = FACT_FIELDS.get(a[1].lower())
+    val = a[2].strip()
+    if not field:
+        return await m.answer(help_)
+    if field == "invest":
+        val = INVEST_MAP.get(val.lower())
+    elif field == "difficulty":
+        val = DIFF_MAP.get(val.lower())
+    elif field == "checked":
+        if val.lower() in ("очистить", "clear"):
+            val = ""
+        else:
+            val = (p["checked"] + "\n" if p["checked"] else "") + val[:120]
+            val = "\n".join(val.splitlines()[-10:])
+    else:
+        val = val[:30]
+    if val is None:
+        return await m.answer(help_)
+    await db.run(f"UPDATE projects SET {field}=?, checked_at=? WHERE id=?", (val, int(time.time()), pid))
+    await m.answer("✅ Готово. Паспорт проекта обновлён.")
 
 
 @router.message(Command("shots"))

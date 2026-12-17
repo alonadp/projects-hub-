@@ -207,6 +207,20 @@ async def parse_post(text: str, urls: list[str]) -> dict | None:
     return validate(raw, urls) if raw else None
 
 
+def post_facts(text: str) -> dict:
+    """Факты для паспорта проекта прямо из текста поста (правилами, без выдумок): минимальный вывод и вложения."""
+    low = (text or "").lower()
+    out = {}
+    m = re.search(r"(?:мин\w*\.?\s*)?(?:вывод|выплат\w*|withdraw\w*)\s*(?:от|from|:|—|-)?\s*(\$?\s?\d+(?:[.,]\d+)?\s?(?:\$|usd\w*|ton|тон|₽|руб\w*|грн|₴|stars?|звезд\w*)?)", low)
+    if m and re.search(r"\d", m.group(1)) and re.search(r"[^\d.,\s]", m.group(1)):
+        out["min_out"] = m.group(1).replace(" ", "").upper().replace("USDT", "USDT")[:20]
+    if re.search(r"без\s+вложени|бесплатн\w+\s+(?:старт|регистрац)|без\s+депозит|no\s+deposit|free\s+to\s+(?:play|start)", low):
+        out["invest"] = "none"
+    elif re.search(r"депозит|вложени|пополн|inves", low):
+        out["invest"] = "small"
+    return out
+
+
 # ───────────── главный вход ─────────────
 async def ingest(text: str, urls: list[str], source: str) -> dict:
     """→ {"status": "created"|"duplicate"|"skip", "pid", "ref", "project"}"""
@@ -230,5 +244,8 @@ async def ingest(text: str, urls: list[str], source: str) -> dict:
         (parsed["name"], parsed["category"], parsed["short_desc"], parsed["description"], url, tg, int(time.time()),
          parsed["url"] if ref_status == "missing" else ""),
     )
+    facts = post_facts(text)
+    if facts:
+        await db.run("UPDATE projects SET min_out=?, invest=? WHERE id=?", (facts.get("min_out", ""), facts.get("invest", ""), pid))
     log.info("ingested %s from %s (ref=%s)", parsed["name"], source, ref_status)
     return {"status": "created", "pid": pid, "ref": ref_status, "project": parsed, "source": source}

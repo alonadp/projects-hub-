@@ -85,6 +85,8 @@ def enrich(r: dict, uid: int) -> dict:
         "trust": score, "level": level, "flag": flag,
         "mine": r["submitted_by"] == uid,
         "verified": bool(r["verified"]), "proofs": r["proofs"],
+        "min_out": r["min_out"], "invest": r["invest"], "difficulty": r["difficulty"], "pay_speed": r["pay_speed"],
+        "checked": r["checked"], "checked_at": r["checked_at"],
         "featured": r["featured_until"] > now, "featured_until": r["featured_until"],
         "has_owner": bool(r["owner_id"]), "is_owner": bool(r["owner_id"]) and r["owner_id"] == uid,
     }
