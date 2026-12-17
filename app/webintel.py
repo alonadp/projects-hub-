@@ -295,6 +295,9 @@ def classify_posts(msgs: list[dict], needles) -> dict:
     rxs = [re.compile(re.escape(n)) if re.search(r"[./@]", n) else re.compile(r"(?<!\w)" + re.escape(n) + r"(?!\w)") for n in needles]
     neg = pos = promo = used = wd = 0
     src, seen, stamps = [], set(), []
+    now_ = int(time.time())
+    neg30 = neg_big = pos60 = 0
+    chats: set = set()
     for m in msgs:
         text = (m.get("text") or "").lower()
         t = text + " " + (m.get("links") or "").lower()
@@ -316,6 +319,14 @@ def classify_posts(msgs: list[dict], needles) -> dict:
         neg += tone == "neg"
         pos += tone == "pos"
         promo += tone == "promo"
+        if m.get("chan"):
+            chats.add(m["chan"])
+        ts_ = m.get("ts") or 0
+        if tone == "neg":
+            neg30 += bool(ts_) and ts_ >= now_ - 30 * 86400
+            neg_big += (m.get("subs") or 0) >= 10000  # жалоба в крупном канале весит больше
+        elif tone == "pos":
+            pos60 += bool(ts_) and ts_ >= now_ - 60 * 86400
         if m.get("url"):
             raw = (m.get("text") or "").replace("\n", " ")
             i = raw.lower().find(t[hit.start():hit.end()]) if hit.start() < len(raw) else -1
@@ -324,7 +335,8 @@ def classify_posts(msgs: list[dict], needles) -> dict:
     order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3, "promo": 4}
     src.sort(key=lambda x: order[x["tone"]])
     return {"found": used, "neg": neg, "pos": pos, "promo": promo, "wd": wd, "sources": src[:5], "all": src[:80],
-            "earliest": min(stamps) if stamps else 0, "latest": max(stamps) if stamps else 0}
+            "earliest": min(stamps) if stamps else 0, "latest": max(stamps) if stamps else 0,
+            "neg30": neg30, "neg_big": neg_big, "pos60": pos60, "chats": len(chats)}
 
 
 def _aliases(name: str, host: str, extra: list[str] | None = None) -> tuple[list[str], list[str]]:
@@ -470,7 +482,8 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
         return web
     web = dict(web) if web else {"verdict": "no_data", "summary": "", "scam_reports": 0, "positive_reports": 0, "sources": [],
                                   "checked": 0, "mode": "free"}
-    web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd", "chans", "earliest", "latest")}
+    web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd", "chans", "earliest", "latest", "neg30", "neg_big", "pos60", "tg_chats")}
+    web["tg_posts"]["tg_chats"] = tgp.get("chats", 0)
     web["tg_posts"]["list"] = tgp.get("all", [])
     if web.get("mode") == "agent":  # вывод и счётчики уже сделал агент; свои подсчёты по словам лишь показываем списком
         return web

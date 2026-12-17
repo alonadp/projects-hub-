@@ -99,6 +99,16 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     if web and (web.get("checked") or tp.get("found")) and not web.get("positive_reports") and web.get("verdict") != "negative":
         pts += 6
         why.append(("независимых подтверждений выплат не нашли", True))
+    # вес жалоб по свежести и размеру канала, подтверждения выплат за последние 60 дней
+    if tp.get("neg30", 0) >= 5:
+        pts += 15
+        why.append((f"за 30 дней {tp['neg30']} свежих жалоб в Telegram", True))
+    elif tp.get("neg_big", 0) >= 1:
+        pts += 10
+        why.append(("жалоба в крупном Telegram-канале (10 000+ подписчиков)", True))
+    if tp.get("pos60", 0) >= 10:
+        pts -= 8
+        why.append((f"за 60 дней {tp['pos60']} подтверждений выплат в Telegram", False))
     if tg and tg.get("scam"):
         pts += 55
         why.append(("Telegram сам пометил этот аккаунт как мошеннический (SCAM)", True))

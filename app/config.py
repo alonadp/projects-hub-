@@ -64,7 +64,7 @@ URLHAUS_KEY = os.getenv("URLHAUS_KEY", "")
 
 # своя база постов из каналов для поиска упоминаний
 WATCH_AUTO = os.getenv("WATCH_AUTO", "1") == "1"            # сам находить каналы про заработок (вступать не нужно)
-WATCH_MAX = int(os.getenv("WATCH_MAX", "150"))              # сколько каналов держим в базе
+WATCH_MAX = int(os.getenv("WATCH_MAX", "400"))              # сколько каналов держим в базе
 WATCH_PER_RUN = int(os.getenv("WATCH_PER_RUN", "3"))        # сколько новых каналов за один заход (за заход (раз в 3 часа))
 WATCH_KEYWORDS = [x.strip() for x in os.getenv("WATCH_KEYWORDS", "заработок бот,заработок в телеграм,тапалки,мини-приложения заработок,airdrop,крипто заработок,ton заработок,выплаты бот,обзор ботов заработок").split(",") if x.strip()]
 TG_SEARCH_STARS = int(os.getenv("TG_SEARCH_STARS", "0"))   # макс. Stars за один платный запрос поиска по всем постам Telegram; 0 = только бесплатные
