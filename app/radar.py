@@ -15,7 +15,42 @@ EARN_RE = re.compile(r"заработ|выплат|вывод|выводи|пл�
 SKIP_HOSTS = ("youtube.com", "youtu.be", "instagram.com", "twitter.com", "x.com", "vk.com", "facebook.com", "tiktok.com", "google.com", "apple.com",
               "play.google.com", "telegra.ph", "wikipedia.org", "github.com", "t.co", "bit.ly", "discord.gg", "discord.com", "reddit.com", "medium.com",
               "binance.com", "bybit.com", "okx.com", "coinmarketcap.com", "coingecko.com", "tonviewer.com", "tonscan.org", "ton.org", "telegram.org")
-PROMO_RE = re.compile(r"(?i)(?:промо\s*-?\s*код|promo\s*-?\s*code|promocode|купон|coupon|код)\s*[:\-–—]?\s*[«\"'`]?\s*([A-Za-z0-9_\-]{4,20})\b")
+KEY_RE = re.compile(r"(?i)промо\s*-?\s*код\w*|promo\s*-?\s*code\w*|promocode|promo|купон\w*|coupon|\bcodes?\b|\bкод\w*|вводи\w*|введи\w*|активир\w*|по коду|use code|with code|bonus code")
+TOKEN_RE = re.compile(r"[`«\"'“‘(\[]?\s*([A-Za-zА-Яа-я0-9][A-Za-zА-Яа-я0-9_\-]{3,23})\s*[`»\"'”’)\]]?")
+STOP = {"promo", "code", "codes", "bonus", "free", "http", "https", "telegram", "канал", "промокод", "промо", "купон", "coupon", "bonus", "кода", "коды", "вводи", "введи", "ввести", "всех",
+        "тоже", "есть", "будет", "можно", "после", "через", "только", "нужно", "ссылка", "ссылке", "ссылку", "первый", "новый", "новая", "бонус", "бесплатно", "регистрации", "регистрация",
+        "активируй", "активировать", "получи", "получить", "скидка", "скидку", "скидки", "работает", "действует", "действителен", "никаких", "каждый", "выплата", "выплаты", "чтобы", "когда"}
+DATE_RE = re.compile(r"(?i)(?:до|until|till|expires?|действует до|valid until)\s+(\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|\d{1,2}\s+[а-яa-z]{3,9})")
+REWARD_RE = re.compile(r"(?i)(\+?\s?\d[\d\s.,]*\s?(?:\$|usdt|usd|ton|тон|₽|руб|грн|₴|%|звезд\w*|stars?|монет\w*|coins?|токен\w*))")
+
+
+def find_codes(text: str) -> list[dict]:
+    """Коды из текста поста. Берём слово сразу после слова-маркера («промокод», «код», «use code»…) в пределах 40 символов:
+    код — это либо КАПС/с цифрами, либо слово в кавычках/обратных апострофах. Простые слова без этих признаков не принимаем."""
+    out, seen = [], set()
+    for m in KEY_RE.finditer(text or ""):
+        tail = text[m.end(): m.end() + 60]
+        tail = re.sub(r"^[\s:：\-–—=→>\u200b]+", "", tail)
+        for t in TOKEN_RE.finditer(tail[:45]):
+            tok, raw = t.group(1), t.group(0)
+            quoted = bool(re.search(r"[`«\"'“‘]", raw[:2]))
+            low = tok.lower()
+            if low in STOP or tok.isdigit() or len(tok) < 4:
+                continue
+            has_digit = any(ch.isdigit() for ch in tok)
+            caps = tok.upper() == tok and any(ch.isalpha() for ch in tok)
+            mixed = any(ch.isupper() for ch in tok[1:]) and any(ch.islower() for ch in tok)
+            if not (has_digit or caps or mixed or quoted):
+                continue
+            if re.fullmatch(r"[А-Яа-я]+", tok) and not (caps or quoted):
+                continue
+            if tok.upper() not in seen:
+                seen.add(tok.upper())
+                ctx = " ".join(text[max(0, m.start() - 90): m.end() + 120].split())
+                dm, rm = DATE_RE.search(text), REWARD_RE.search(ctx)
+                out.append({"code": tok, "ctx": ctx, "until": dm.group(1) if dm else "", "reward": rm.group(1).strip() if rm else ""})
+            break  # первый подходящий токен после маркера
+    return out
 
 
 SENTENCE_RE = re.compile(r"(?i)обновлен|запущен|новый|новая|сегодня|доступн|!|\?")
@@ -103,25 +138,26 @@ async def queue() -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def collect_promos(days: int = 14) -> int:
-    """Промокоды из свежих постов: код, ссылка рядом, фрагмент. Считаем, в скольких каналах встретился."""
+async def collect_promos(days: int = 21) -> int:
+    """Промокоды из свежих постов базы: код, сервис (ссылка в посте), срок, награда, в скольких каналах встретился."""
     since = int(time.time()) - days * DAY
     now = int(time.time())
     found: dict[tuple, dict] = {}
-    for r in await db.q("SELECT username, ts, text, links FROM tg_index WHERE ts>=? AND (blob LIKE '%промокод%' OR blob LIKE '%promo%' OR blob LIKE '%купон%') LIMIT 5000", (since,)):
+    rows = await db.q("""SELECT username, ts, text, links FROM tg_index WHERE ts>=? AND (blob LIKE '%код%' OR blob LIKE '%promo%' OR blob LIKE '%купон%'
+                         OR blob LIKE '%coupon%' OR blob LIKE '%code%') ORDER BY ts DESC LIMIT 20000""", (since,))
+    for r in rows:
         text = r["text"] or ""
         urls = [u for u in (services.normalize_url(x) for x in ingest.extract_urls(text + " " + (r["links"] or ""))) if _good_url(u)]
-        for m in PROMO_RE.finditer(text):
-            code = m.group(1)
-            if code.lower() in ("promo", "code", "bonus", "free", "http", "https", "telegram", "канал"):
-                continue
+        for c in find_codes(text):
             service = ingest.url_key(urls[0]) if urls else ""
-            f = found.setdefault((code.upper(), service), {"url": urls[0] if urls else "", "chans": set(), "ts": r["ts"],
-                                                           "ctx": " ".join(text[max(0, m.start() - 80): m.end() + 80].split())})
+            f = found.setdefault((c["code"], service), {"url": urls[0] if urls else "", "chans": set(), "ts": r["ts"], "ctx": c["ctx"], "until": c["until"], "reward": c["reward"]})
             f["chans"].add(r["username"])
             f["ts"] = max(f["ts"], r["ts"])
+            f["until"] = f["until"] or c["until"]
+            f["reward"] = f["reward"] or c["reward"]
     for (code, service), f in found.items():
+        ctx = (f["ctx"] + (f" | до {f['until']}" if f["until"] else "") + (f" | {f['reward']}" if f["reward"] else ""))[:260]
         await db.run("""INSERT INTO promo_codes(code, service, url, context, first_ts, last_ts, chans, src) VALUES(?,?,?,?,?,?,?,?)
                         ON CONFLICT(code, service) DO UPDATE SET last_ts=excluded.last_ts, chans=excluded.chans, context=excluded.context""",
-                     (code, service, f["url"], f["ctx"][:220], now, f["ts"], len(f["chans"]), ",".join(sorted(f["chans"]))[:200]))
+                     (code, service, f["url"], ctx, now, f["ts"], len(f["chans"]), ",".join(sorted(f["chans"]))[:200]))
     return len(found)
