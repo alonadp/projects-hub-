@@ -614,19 +614,25 @@ async def cmd_unwatch(m: Message, command: CommandObject):
 
 
 @router.message(Command("discover"))
-async def cmd_discover(m: Message):
-    """/discover — найти и добавить новые каналы про заработок прямо сейчас"""
+async def cmd_discover(m: Message, command: CommandObject):
+    """/discover [число] [слова] — найти и добавить публичные каналы (от 1000 подписчиков). Например: /discover 30 антискам"""
     if not is_admin(m.from_user.id):
         return
     from . import tgindex, userbot
     if not userbot.CLIENT:
         return await m.answer("Нет входа Telethon.")
-    await m.answer("Ищу каналы про заработок, это займёт около минуты.")
+    parts = (command.args or "").split()
+    n = 5
+    if parts and parts[0].isdigit():
+        n = max(1, min(40, int(parts.pop(0))))
+    kws = [" ".join(parts)] if parts else None
+    await m.answer(f"Ищу каналы ({'по запросу «' + kws[0] + '»' if kws else 'по ключевым словам про скам и заработок'}), добавлю до {n}. Это займёт несколько минут, напишу, когда закончу.")
 
     async def job():
-        added = await tgindex.discover(userbot.CLIENT, max_new=5)
-        await m.answer(("Добавила: " + ", ".join("@" + e(a) for a in added)) if added else "Новых подходящих каналов не нашла.")
-        
+        added = await tgindex.discover(userbot.CLIENT, max_new=n, keywords=kws)
+        await m.answer((f"Добавила {len(added)}: " + ", ".join("@" + e(a) for a in added)) if added else "Новых подходящих каналов не нашла.") 
+        await m.answer(f"Каналов в базе: {await tgindex.count()}")
+
     asyncio.create_task(job())
 
 

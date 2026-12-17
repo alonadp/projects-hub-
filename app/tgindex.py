@@ -106,7 +106,7 @@ async def add_many(client, raws: list[str], pause: float = 6.0) -> list[tuple[st
     return res
 
 
-async def discover(client, max_new: int | None = None) -> list[str]:
+async def discover(client, max_new: int | None = None, keywords: list[str] | None = None) -> list[str]:
     """Ищет публичные каналы по ключевым словам и добавляет новые (до WATCH_PER_RUN за раз, всего до WATCH_MAX)."""
     from telethon.tl.functions.contacts import SearchRequest
     max_new = config.WATCH_PER_RUN if max_new is None else max_new
@@ -116,7 +116,7 @@ async def discover(client, max_new: int | None = None) -> list[str]:
         return []
     known = {r["username"] for r in await db.q("SELECT username FROM tg_watch")}
     cand: list[tuple[int, str]] = []
-    for kw in config.WATCH_KEYWORDS:
+    for kw in (keywords or config.WATCH_KEYWORDS):
         try:
             res = await client(SearchRequest(q=kw, limit=20))
         except Exception:
