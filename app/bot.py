@@ -915,47 +915,72 @@ def deal_card(d: dict) -> str:
     return "\n".join(lines)
 
 
+ASK_QUERIES = {"vibe": "найди халяву для вайбкодеров", "ua": "найди акции и скидки в магазинах Украины"}
+
+
+async def send_list(m: Message, uid: int, query: str) -> None:
+    """Список халявы по запросу. Готовый ответ из кэша лимит не тратит."""
+    items = await deals.cached_answer(query)
+    note = None
+    if items is None:
+        now = int(time.time())
+        used = (await db.q1("SELECT COUNT(*) n FROM deal_asks WHERE user_id=? AND ts>?", (uid, now - 86400)))["n"]
+        if not is_admin(uid) and used >= config.DEALS_ASK_PER_DAY:
+            await m.answer("На сегодня поиски закончились, приходи завтра.")
+            return
+        slot = await db.run("INSERT INTO deal_asks(user_id, ts) VALUES(?,?)", (uid, now))
+        note = await m.answer("🔎 Ищу, это до минуты…")
+        try:
+            items = await asyncio.wait_for(deals.find_list(query), 100)
+        except Exception:
+            log.exception("deal list")
+            items = []
+        if not items:
+            await db.run("DELETE FROM deal_asks WHERE rowid=?", (slot,))
+    if items:
+        parts = [f"{i}. <a href=\"{e(d['url'])}\">{e(d['title'])}</a>" + (f"\n{e(d['how'])}" if d["how"] else "") for i, d in enumerate(items, 1)]
+        text = "🎁 <b>Вот что нашла:</b>\n\n" + "\n\n".join(parts) + "\n\n<i>Это результаты поиска, я их не проверяла вручную. Не вводи пароли и сид-фразы ради «подарков».</i>"
+    else:
+        text = "Ничего не нашла. Попробуй спросить по-другому или позже."
+    if note:
+        await note.edit_text(text, disable_web_page_preview=True, reply_markup=halyava_kb())
+    else:
+        await m.answer(text, disable_web_page_preview=True, reply_markup=halyava_kb())
+
+
+def _asks_deals(m: Message) -> bool:
+    """Короткая своя просьба без ссылок. Пересланные посты админа идут в разбор проектов, как раньше."""
+    text = m.text or ""
+    return (m.chat.type == "private" and not m.forward_origin and len(text) <= 120 and not text.startswith("/")
+            and not ingest.extract_urls(text) and bool(deals.ASK_RE.search(text)))
+
+
+@router.message(F.text, _asks_deals)
+async def on_deal_question(m: Message):
+    await send_list(m, m.from_user.id, m.text)
+
+
 def halyava_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=name, callback_data=f"hal:{key}")] for key, name in deals.SECTIONS.items()])
 
 
-async def halyava_text(section: str) -> str:
-    parts = [f"<b>{deals.SECTIONS[section]}</b>"]
-    for d in await deals.listing(section):
-        lines = [f"🎁 <b>{e(d['title'])}</b>" + (f" · {e(d['brand'])}" if d["brand"] else "")]
-        if d["how"]:
-            lines.append(e(d["how"]))
-        if d["code"]:
-            lines.append(f"Код: <code>{e(d['code'])}</code>")
-        if d["until_ts"]:
-            lines.append("До " + time.strftime("%d.%m", time.gmtime(d["until_ts"])))
-        if d["url"]:
-            lines.append(f'<a href="{e(d["url"])}">Забрать</a>')
-        block = "\n".join(lines)
-        if len("\n\n".join(parts + [block])) > 3800:  # предел сообщения Telegram
-            break
-        parts.append(block)
-    if len(parts) == 1:
-        parts.append("Пока пусто, загляни завтра.")
-    else:
-        parts.append("<i>Условия проверяй на сайте того, кто даёт бонус.</i>")
-    return "\n\n".join(parts)
-
-
 @router.message(Command("halyava"))
-async def cmd_halyava(m: Message):
-    if m.chat.type == "private":
-        await m.answer("🎁 <b>Халява</b>: что показать?", reply_markup=halyava_kb())
+async def cmd_halyava(m: Message, command: CommandObject):
+    if m.chat.type != "private":
+        return
+    if (command.args or "").strip():
+        return await send_list(m, m.from_user.id, command.args.strip()[:120])
+    await m.answer("🎁 <b>Халява</b>: выбери раздел или просто напиши, что найти, например «найди халяву для вайбкодеров».", reply_markup=halyava_kb())
 
 
 @router.callback_query(F.data.startswith("hal:"))
 async def cb_halyava(c: CallbackQuery):
     section = c.data.split(":", 1)[1]
-    if section in deals.SECTIONS:
-        await c.message.answer(await halyava_text(section), reply_markup=halyava_kb(), disable_web_page_preview=True)
+    await c.answer()  # сразу: поиск дольше, чем Telegram ждёт ответ на кнопку
+    if section in ASK_QUERIES:
+        await send_list(c.message, c.from_user.id, ASK_QUERIES[section])
     else:
-        await c.message.answer("🎁 <b>Халява</b>: что показать?", reply_markup=halyava_kb())
-    await c.answer()
+        await c.message.answer("🎁 <b>Халява</b>: выбери раздел или напиши, что найти.", reply_markup=halyava_kb())
 
 
 async def notify_admins_deals(ids: list[int]) -> None:

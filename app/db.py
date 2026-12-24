@@ -123,6 +123,8 @@ CREATE TABLE IF NOT EXISTS deals(                 -- раздел «Халява
   url TEXT NOT NULL DEFAULT '', until_ts INTEGER NOT NULL DEFAULT 0, src TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending', ts INTEGER NOT NULL          -- pending | approved | rejected
 );
+CREATE TABLE IF NOT EXISTS deal_answers(q TEXT PRIMARY KEY, data TEXT NOT NULL, ts INTEGER NOT NULL);   -- кэш списков по запросу
+CREATE TABLE IF NOT EXISTS deal_asks(user_id INTEGER NOT NULL, ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS deal_channels(username TEXT PRIMARY KEY, section TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS deal_seen(username TEXT NOT NULL, mid INTEGER NOT NULL, PRIMARY KEY(username, mid));
 CREATE TABLE IF NOT EXISTS payments(
