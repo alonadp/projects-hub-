@@ -161,6 +161,7 @@ def clean(d: dict, found: dict[str, str], own: str) -> dict | None:
         except (TypeError, ValueError):
             return 0
 
+    from . import webintel
     src = []
     for it in d.get("sources") or []:
         if not isinstance(it, dict):
@@ -168,7 +169,7 @@ def clean(d: dict, found: dict[str, str], own: str) -> dict | None:
         u = it.get("url")
         if isinstance(u, str) and u in found and not (own and re.match(rf"https?://(?:www\.)?t\.me/(?:s/)?{re.escape(own)}(?:[/?#]|$)", u.lower())) and len(src) < 8:
             tone = it.get("tone") if it.get("tone") in TONES else "neu"
-            note = str(it.get("note") or found[u] or u)[:90]
+            note = webintel.quote(str(it.get("note") or found[u] or ""))[:90] or "источник"
             src.append({"url": u, "title": note, "tone": tone})
     wd = [str(x).strip()[:120] for x in (d.get("withdrawals") or []) if isinstance(x, (str, int, float)) and str(x).strip()][:5]
     return {"verdict": d["verdict"], "summary": str(d.get("summary") or "").strip()[:500], "scam_reports": num(d.get("scam_reports")),

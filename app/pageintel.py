@@ -68,7 +68,7 @@ def analyze_html(html: str, url: str = "") -> dict | None:
         if rx.search(text) and lbl not in claims:
             claims.append(lbl)
     return {"title": title, "contacts": {"email": email, "telegram": tg, "phone": phone, "company": bool(COMPANY_RE.search(text))},
-            "legal": legal, "claims": claims[:4], "js_empty": len(text) < 40 or (len(text) < JS_EMPTY and scripts > 0), "own": own}
+            "legal": legal, "claims": claims[:4], "scheme": scheme_signs(text), "js_empty": len(text) < 40 or (len(text) < JS_EMPTY and scripts > 0), "own": own}
 
 
 def claims_in(text: str) -> list[str]:
@@ -79,11 +79,37 @@ def claims_in(text: str) -> list[str]:
     return out[:4]
 
 
+_PERCENTS = r"\d{1,2}\s*%(?:\s*[·•/|,+–—-]\s*\d{1,2}\s*%)+"  # «10% · 5% · 2%»
+SCHEME = [
+    ("доход с приглашённых в несколько уровней", 12, [
+        re.compile(r"многоуровнев\w+\s+(?:реферал|партн)|multi[- ]?level\s+(?:referral|affiliate)", re.I),
+        # проценты лесенкой, и где-то в том же тексте есть и приглашения, и уровни
+        re.compile(r"\A(?=.*(?:реферал|приглас|приглаш|друг|друз|партн[её]р|referral|friend|invite))(?=.*(?:уровн|лини|level|tier)).*?" + _PERCENTS,
+                   re.I | re.S),
+    ]),
+    ("заработок завязан на покупку «майнеров» или тарифов", 10, [
+        re.compile(r"(?<!не )\b(?:купи\w*|покуп\w*|приобрет\w*|buy)\s+(?:[\w«»\"]+\s+){0,2}[«\"]?(?:майнер|miner|видеокарт|тариф|vip)", re.I),
+    ]),
+    ("предлагают замораживать монеты (стейкинг внутри проекта)", 8, [
+        re.compile(r"стейкинг|staking|замороз(?:ьте|ить|ка|ки)\s+(?:свои\s+)?(?:монет|токен|средств|usdt|ton)", re.I),
+    ]),
+]
+
+
+def scheme_signs(text: str) -> list[str]:
+    """Признаки финансовой пирамиды в описании проекта или в постах о нём. Это не доказательство обмана, а повод предупредить."""
+    return [label for label, _pts, rxs in SCHEME if any(rx.search(text or "") for rx in rxs)]
+
+
+def scheme_points(labels) -> list[tuple[str, int]]:
+    return [(label, pts) for label, pts, _ in SCHEME if label in labels]
+
+
 def tg_page(title: str, about: str) -> dict:
     """Описание Telegram-бота или канала в том же виде, что и разбор сайта: ищем только громкие обещания."""
     return {"kind": "tg", "title": (title or "")[:90], "contacts": {"email": False, "telegram": False, "phone": False, "company": False},
             "legal": {"terms": False, "privacy": False, "about": False, "contacts_page": False},
-            "claims": claims_in(about), "js_empty": False}
+            "claims": claims_in(about), "scheme": scheme_signs(about), "js_empty": False}
 
 
 def page_signals(page: dict | None) -> list[tuple[str, bool, int]]:

@@ -121,13 +121,17 @@ STRONG = ("не выводит", "не выводят", "не могу выве�
 EXACT_RE = re.compile(r"(?<!\w)(?:скам(?:а|ом|у|е|ы)?|scam(?:s|mer)?|fraud)(?!\w)")
 
 
+UNPAID_RE = re.compile(r"(?:деньги|выплат\w*|вывод|средства)\s+(?:мне\s+)?(?:так\s+и\s+)?не\s+(?:приш\w+|дош\w+|поступ\w+)"
+                       r"|не\s+(?:приш\w+|дош\w+|поступ\w+)\s+(?:деньги|выплат\w*|средства)")
+
+
 def polarity(text: str, promo: bool = False) -> tuple[bool, bool]:
     """(есть жалоба, есть подтверждение выплат). Отрицания вроде «не скам» убираем. Слабые слова («обман», «пирамида») жалобой
     не считаем в рекламных постах: там их используют как ругательство для конкурентов или в описании игры."""
     clean = text
     for ph in NEG_NEAR_NO:
         clean = clean.replace(ph, " ")
-    strong = any(w in clean for w in STRONG) or bool(EXACT_RE.search(clean))
+    strong = any(w in clean for w in STRONG) or bool(EXACT_RE.search(clean)) or bool(UNPAID_RE.search(clean))
     weak = any(w in clean for w in NEG if w not in ("скам", "scam", "fraud"))  # эти три ищем только целым словом (EXACT_RE)
     n = strong or (weak and not promo)
     pt = clean
@@ -303,6 +307,21 @@ def _scope(text: str, pos: int) -> str:
     return text[max(0, pos - 120): pos + 120]
 
 
+_REF_QUERY_RE = re.compile(r"[?&](?:startapp|startattach|start|ref|referral|ref_id|refid|r|invite|aff|partner)=[^\s&<>\"')]*", re.I)
+
+
+def quote(text: str) -> str:
+    """Цитата из чужого поста без ссылок и @имён: бот не должен раздавать чужие реф-ссылки."""
+    from . import services
+    t = services.hide_links((text or "").replace("\n", " ")).replace("[ссылка]", " ")
+    return " ".join(t.split())
+
+
+def bare(q: str) -> bool:
+    """От поста остались только обрывки: показывать нечего."""
+    return sum(ch.isalpha() for ch in q) < 25
+
+
 def classify_posts(msgs: list[dict], needles) -> dict:
     """msgs: [{"text","url","chan"}]. Тон считаем только по куску текста вокруг упоминания проекта: слова про обман где-то в
     другом месте длинного поста жалобой на проект не являются. Рекламные посты (реф-ссылка, призыв) жалобой считаются только
@@ -315,6 +334,8 @@ def classify_posts(msgs: list[dict], needles) -> dict:
     now_ = int(time.time())
     neg30 = neg_big = pos60 = 0
     chats: set = set()
+    scheme: set = set()
+    from . import pageintel
     for m in msgs:
         text = (m.get("text") or "").lower()
         t = text + " " + (m.get("links") or "").lower()
@@ -328,7 +349,10 @@ def classify_posts(msgs: list[dict], needles) -> dict:
         used += 1
         if m.get("ts"):
             stamps.append(m["ts"])
-        wd += bool(WD_RE.search(t))
+        about_wd = bool(WD_RE.search(t))
+        wd += about_wd
+        near = text if len(text) < 700 else text[max(0, hit.start() - 300): hit.start() + 300]  # в длинных дайджестах только рядом с проектом
+        scheme.update(pageintel.scheme_signs(near))
         is_promo = bool(PROMO_RE.search(t))
         if hit.start() >= len(text):  # проект указан только скрытой ссылкой или кнопкой: в коротком посте он и есть тема, в длинном лишь отсылка
             n, g = polarity(text, is_promo) if len(text) < 300 else (False, False)
@@ -354,12 +378,15 @@ def classify_posts(msgs: list[dict], needles) -> dict:
             raw = (m.get("text") or "").replace("\n", " ")
             i = raw.lower().find(t[hit.start():hit.end()]) if hit.start() < len(raw) else -1
             i = max(0, i - 50) if i >= 0 else 0
-            src.append({"url": m["url"], "title": (m.get("chan") or "Telegram") + ": " + raw[i:i + 110], "tone": tone})
+            q = quote(raw[i:])
+            src.append({"url": m["url"], "title": (m.get("chan") or "Telegram") + ": " + ("только ссылка, без отзыва" if bare(q) else q[:110]),
+                        "tone": tone, "bare": bare(q), "wd": about_wd})
     order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3, "promo": 4}
-    src.sort(key=lambda x: order[x["tone"]])
+    # сначала жалобы и подтверждения, потом посты про вывод, реклама и пустые в конце
+    src.sort(key=lambda x: (x["bare"], x["tone"] not in ("neg", "mixed", "pos"), not x["wd"], order[x["tone"]]))
     return {"found": used, "neg": neg, "pos": pos, "promo": promo, "wd": wd, "sources": src[:5], "all": src[:80],
             "earliest": min(stamps) if stamps else 0, "latest": max(stamps) if stamps else 0,
-            "neg30": neg30, "neg_big": neg_big, "pos60": pos60, "chats": len(chats)}
+            "neg30": neg30, "neg_big": neg_big, "pos60": pos60, "chats": len(chats), "scheme": sorted(scheme)}
 
 
 def _aliases(name: str, host: str, extra: list[str] | None = None) -> tuple[list[str], list[str]]:
@@ -508,6 +535,7 @@ def merge_tg(web: dict | None, tgp: dict | None) -> dict | None:
     web["tg_posts"] = {k: tgp.get(k, 0) for k in ("found", "neg", "pos", "promo", "wd", "chans", "earliest", "latest", "neg30", "neg_big", "pos60", "tg_chats")}
     web["tg_posts"]["tg_chats"] = tgp.get("chats", 0)
     web["tg_posts"]["list"] = tgp.get("all", [])
+    web["tg_posts"]["scheme"] = tgp.get("scheme", [])
     if web.get("mode") == "agent":  # вывод и счётчики уже сделал агент; свои подсчёты по словам лишь показываем списком
         return web
     web.pop("search_failed", None) if tgp["found"] else None

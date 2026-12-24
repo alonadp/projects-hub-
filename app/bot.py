@@ -820,9 +820,21 @@ def msg_urls(m: Message) -> list[str]:
     return list(dict.fromkeys(out + ingest.extract_urls(text)))
 
 
+async def _own_channel(chat_id: int) -> bool:
+    """Свой канал — тот, где админ каталога тоже администратор. Бота в канал может добавить кто угодно."""
+    try:
+        admins = await bot.get_chat_administrators(chat_id)
+    except Exception:
+        log.warning("cannot read admins of channel %s", chat_id, exc_info=True)
+        return False
+    return any(a.user.id in config.ADMIN_IDS for a in admins)
+
+
 @router.channel_post(F.text | F.caption)
 async def on_channel_post(m: Message):
     """Бот — админ в твоём канале: каждый новый пост разбирается автоматически."""
+    if not await _own_channel(m.chat.id):
+        return
     res = await ingest.ingest(m.text or m.caption or "", msg_urls(m), f"канал «{m.chat.title}»")
     await notify_admins_ingested(res)
 

@@ -368,7 +368,7 @@ async def delete_comment(cid: int, user=Depends(current_user)):
     if c["user_id"] != user["id"] and not user["is_admin"]:
         raise HTTPException(403, "Нельзя удалить чужой комментарий")
     await db.run("UPDATE comments SET is_deleted=1 WHERE id=? OR parent_id=?", (cid, cid))
-    await db.run("DELETE FROM events WHERE type='comment' AND ref=?", (cid,))
+    await db.run("DELETE FROM events WHERE type='comment' AND ref IN (SELECT id FROM comments WHERE id=? OR parent_id=?)", (cid, cid))
     return {"ok": True}
 
 
@@ -380,6 +380,7 @@ async def feed(user=Depends(current_user)):
                   u.first_name, u.username
            FROM events e JOIN projects p ON p.id=e.project_id AND p.status='approved'
            LEFT JOIN users u ON u.id=e.user_id
+           WHERE NOT (e.type='comment' AND EXISTS(SELECT 1 FROM comments c WHERE c.id=e.ref AND c.is_deleted=1))
            ORDER BY e.ts DESC LIMIT 60"""
     )
     return {"items": rows}

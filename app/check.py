@@ -174,6 +174,7 @@ async def run(raw: str, user_id: int, is_admin: bool = False, pro: bool = False)
 def to_text(r: dict) -> str:
     """Короткий ответ для бота (HTML)."""
     from html import escape as e
+    from . import ingest
     rk = r["risk"]
     icon = {"confirmed": "🟢", "warning": "🟡", "serious": "🔴", "unknown": "⚪️"}[r["status"]]
     lines = [f"🛡 <b>Анализ проекта</b>", f"<b>{e(r['key'])}</b>", "", f"{icon} <b>{r['status_text']}</b>"]
@@ -182,16 +183,17 @@ def to_text(r: dict) -> str:
     if d:
         lines.append(f"Возраст домена: <b>{e(d['age']) if d.get('age') else 'не удалось определить'}</b>")
     for x in rk["reasons"][:5]:
-        lines.append(f"{'⚠️' if x['bad'] else '✅'} {e(x['t'])}")
+        lines.append(f"{'⚠️' if x['bad'] else 'ℹ️' if x.get('info') else '✅'} {e(x['t'])}")
     w = (r.get("ext") or {}).get("web")
     if w and w.get("search_failed"):
         lines.append("\n⚠️ Поисковик с сервера не ответил, отзывы в сети проверить не удалось. Попробуй позже, эта проверка не списана.")
     elif w:
-        lines.append(f"\n<b>В сети:</b> {e(w['summary'])}" if w.get("summary") else "")
+        lines.append(f"\n<b>В сети:</b> {e(webintel._REF_QUERY_RE.sub('', w['summary']))}" if w.get("summary") else "")
         if w.get("found") is not None:
             lines.append(f"Найдено страниц: {w['found']}, с упоминанием сайта: {w.get('checked', 0)}")
-        for s in (w.get("sources") or [])[:3]:
-            lines.append(f"• <a href=\"{e(s['url'], quote=True)}\">{e(s['title'])}</a>")
+        for s in [s for s in (w.get("sources") or []) if not s.get("bare")][:3]:
+            link = ingest.strip_ref(s["url"])[0] if ingest.strip_ref(s["url"])[1] else s["url"]
+            lines.append(f"• <a href=\"{e(link, quote=True)}\">{e(s['title'])}</a>")
     else:
         lines.append("\nОтзывы в сети найти не удалось, поисковик не ответил.")
     if r.get("catalog_id"):

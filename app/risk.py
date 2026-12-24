@@ -58,15 +58,16 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     # жалобы пользователей — самый весомый сигнал
     confirmed = paid + proofs
     bad = unpaid + 2 * scam
-    total = confirmed + unpaid + scam
+    people = max(paid, proofs)  # человек с принятым пруфом уже есть среди «платит»: в счётчиках не считаем его дважды
+    total = people + unpaid + scam
     if total >= 3:
         share = bad / (bad + confirmed) if (bad + confirmed) else 0
         add = round(40 * share)
         if add >= 5:
             pts += add
             why.append((f"{unpaid + scam} из {total} отзывов о выплатах негативные", True))
-        elif confirmed >= 3:
-            why.append((f"выплаты подтверждены: {confirmed}", False))
+        elif people >= 3:
+            why.append((f"выплаты подтверждены: {people}", False))
     if scam >= 3 and total and scam / total >= 0.4:
         pts += 20
         why.append(("много отметок «скам»", True))
@@ -100,6 +101,11 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
         pts += 6
         why.append(("независимых подтверждений выплат не нашли", True))
     # вес жалоб по свежести и размеру канала, подтверждения выплат за последние 60 дней
+    from . import pageintel
+    signs = set(tp.get("scheme") or []) | set((page or {}).get("scheme") or [])
+    for t, p_ in pageintel.scheme_points(signs):
+        pts += p_
+        why.append((t, True))
     if tp.get("neg30", 0) >= 5:
         pts += 15
         why.append((f"за 30 дней {tp['neg30']} свежих жалоб в Telegram", True))
@@ -152,7 +158,9 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
     # нет сайта: возраст бота узнать нельзя, поэтому смотрим на косвенные признаки: самые ранние упоминания, возраст канала, нашу историю
     if not is_web(url):
         em = tp.get("earliest") or 0
-        if em:
+        if em and tp.get("found", 0) < 5 and (now - em) // DAY < 180:
+            why.append((f"упоминаний слишком мало ({tp.get('found', 0)}), о возрасте проекта судить нельзя", False))
+        elif em:
             age = (now - em) // DAY
             if age >= 365:
                 pts -= 8
@@ -176,7 +184,6 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
         if fs and (now - fs) // DAY >= 30:
             pts -= 3
             why.append((f"проект в нашей базе уже {age_text((now - fs) // DAY)}", False))
-    from . import pageintel
     for t, bad_, p_ in pageintel.page_signals(page):  # сайт или описание Telegram-бота
         pts += p_
         why.append((t, bad_))
@@ -198,7 +205,11 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
         else:
             level = "unknown"
             why.insert(0, ("пока мало отзывов, оценка предварительная", False))
-    return {"score": score, "level": level, "reasons": [{"t": t, "bad": b} for t, b in sorted(why, key=lambda x: not x[1])][:7]}
+    reasons = [{"t": t, "bad": b} for t, b in sorted(why, key=lambda x: not x[1])][:7]
+    for r in reasons:  # «данных нет» не плюс проекту: показываем без галочки
+        if not r["bad"] and r["t"].startswith(("отзывов людей в каталоге нет", "пока мало отзывов", "упоминаний слишком мало")):
+            r["info"] = True
+    return {"score": score, "level": level, "reasons": reasons}
 
 
 # ───────────── сбор данных о домене ─────────────
