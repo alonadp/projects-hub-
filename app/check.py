@@ -12,6 +12,7 @@ from . import blocklist, config, db, pageintel, risk, services, siteinfo, webint
 
 log = logging.getLogger("check")
 CACHE_H = 12
+_quota_lock = asyncio.Lock()  # проверка лимита и запись попытки — одним шагом
 
 STATUS = {
     "confirmed": "Есть независимые подтверждения",
@@ -142,15 +143,20 @@ async def run(raw: str, user_id: int, is_admin: bool = False, pro: bool = False)
     url, key, name = parse_target(raw)
     now = int(time.time())
     if True:
-        await _quota(user_id, is_admin, pro)
-        await db.run("INSERT INTO check_log(user_id, key, ts) VALUES(?,?,?)", (user_id, key, now))
+        # место в лимите занимаем сразу (иначе параллельные запросы его обойдут), а при ошибке возвращаем
+        async with _quota_lock:
+            await _quota(user_id, is_admin, pro)
+            slot = await db.run("INSERT INTO check_log(user_id, key, ts) VALUES(?,?,?)", (user_id, key, now))
         try:
             res = await asyncio.wait_for(_collect(url, key, name), 100)
-        except asyncio.TimeoutError:
-            raise CheckError("Проверка заняла слишком много времени. Попробуй позже.", 504)
+        except BaseException as ex:
+            await db.run("DELETE FROM check_log WHERE rowid=?", (slot,))
+            if isinstance(ex, asyncio.TimeoutError):
+                raise CheckError("Проверка заняла слишком много времени. Попробуй позже, она не списана.", 504)
+            raise
         if ((res.get("ext") or {}).get("web") or {}).get("search_failed"):
             # поиск не ответил: результат не запоминаем и проверку не списываем, пусть попробует позже
-            await db.run("DELETE FROM check_log WHERE user_id=? AND key=? AND ts=?", (user_id, key, now))
+            await db.run("DELETE FROM check_log WHERE rowid=?", (slot,))
         else:
             await db.run("INSERT INTO link_checks(key, url, data, ts) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET url=excluded.url, data=excluded.data, ts=excluded.ts",
                          (key, url, json.dumps(res, ensure_ascii=False), now))

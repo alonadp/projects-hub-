@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import html
 import json
 import os
 import time
@@ -9,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import check, config, db, match, risk, services, siteinfo, social, webintel
+from . import check, config, db, ingest, match, risk, services, siteinfo, social, webintel
 from .auth import current_user
 from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
                   notify_admins_proof, notify_users)
@@ -160,8 +161,17 @@ async def submit(body: SubmitIn, user=Depends(current_user)):
     if "." not in url or " " in url:
         raise HTTPException(400, "Некорректная ссылка")
     tg = services.normalize_url(body.tg_url) if body.tg_url.strip() else ""
-    if await db.q1("SELECT id FROM projects WHERE url=? AND status IN ('approved','pending')", (url,)):
-        raise HTTPException(409, "Такой проект уже есть в каталоге или на модерации")
+    try:
+        keys = {ingest.dup_key(url)}
+        if not user["is_admin"]:  # чужие реф-коды не сохраняем: подставляем реф-ссылку каталога или убираем параметр
+            url = (await ingest.apply_ref(url))[0]
+            tg = (await ingest.apply_ref(tg))[0] if tg else ""
+            keys.add(ingest.dup_key(url))
+    except ValueError:
+        raise HTTPException(400, "Некорректная ссылка")
+    for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending')"):
+        if ingest.dup_key(p["url"]) in keys:
+            raise HTTPException(409, "Такой проект уже есть в каталоге или на модерации")
     if not user["is_admin"]:
         since = int(time.time()) - 86400
         row = await db.q1("SELECT COUNT(*) n FROM projects WHERE submitted_by=? AND created_at>?", (user["id"], since))
@@ -327,8 +337,10 @@ async def add_comment(pid: int, body: CommentIn, user=Depends(current_user)):
     proj = await db.q1("SELECT name, owner_id FROM projects WHERE id=?", (pid,))
     if proj["owner_id"] and proj["owner_id"] != user["id"]:
         who = user["first_name"] or user["username"] or "Пользователь"
+        safe_who = html.escape(services.hide_links(who))
+        safe_text = html.escape(services.hide_links(text)[:200])  # ссылки прячем до обрезки
         asyncio.create_task(notify_users(
-            [proj["owner_id"]], f"💬 Новый комментарий к <b>{proj['name']}</b> от {who}:\n{text[:200]}", pid))
+            [proj["owner_id"]], f"💬 Новый комментарий к <b>{html.escape(proj['name'])}</b> от {safe_who}:\n{safe_text}", pid))
     return {"id": cid}
 
 

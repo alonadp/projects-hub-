@@ -1,4 +1,5 @@
 import json
+import re
 import statistics
 import time
 
@@ -195,6 +196,17 @@ async def alert_user_ids(project_id: int) -> list[int]:
         {"p": project_id, "now": now},
     )
     return [r["user_id"] for r in rows]
+
+
+# всё, что Telegram сам превращает в ссылку: адреса со схемой, @username, домены и IP
+_LINK_RE = re.compile(
+    r"[a-z][a-z0-9+.-]*://\S+|@\w{3,}|(?:[\w-]+[.。．｡])+(?:xn--[a-z0-9-]+|[^\W\d_]{2,})(?:[/?#:]\S*)?|(?:\d{1,3}\.){3}\d{1,3}\S*",
+    re.IGNORECASE)
+
+
+def hide_links(text: str) -> str:
+    """Для чужого текста в сообщениях от имени бота: ссылки не должны быть кликабельными (защита от фишинга)."""
+    return _LINK_RE.sub("[ссылка]", text or "")
 
 
 def normalize_url(u: str) -> str:
