@@ -303,7 +303,7 @@ const INV = { none: 'Не требуются', small: 'Небольшие', requ
 const DIFF = { low: 'Низкая', mid: 'Средняя', high: 'Высокая' };
 function passportHtml(p) {
   const NA = 'Не указано';
-  const pays = (p.proofs || 0) + (p.paid || 0);
+  const pays = Math.max(p.proofs || 0, p.paid || 0); // принятый пруф сам ставит «платит»: это один человек
   const t = [['Минимальный вывод', p.min_out || NA], ['Вложения', INV[p.invest] || NA],
     ['Проверка выплат', pays ? `Есть подтверждения: ${pays}` : 'Пока нет подтверждений'], ['Сложность', DIFF[p.difficulty] || NA]];
   if (p.pay_speed) t.splice(2, 0, ['Скорость выплат', p.pay_speed]);
@@ -333,7 +333,7 @@ const RISK_LBL = { low: 'низкий', mid: 'средний', high: 'высок
 function riskHtml(p) {
   const r = p.risk; if (!r) return '';
   const cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
-  const rows = r.reasons.map(x => `<li class="${x.bad ? 'bad' : 'ok'}">${x.bad ? '!' : '✓'} ${esc(x.t)}</li>`).join('');
+  const rows = r.reasons.map(x => `<li class="${x.bad ? 'bad' : x.info ? 'info' : 'ok'}">${x.bad ? '!' : x.info ? 'i' : '✓'} ${esc(x.t)}</li>`).join('');
   return `<div class="box risk">
     <div class="rrow"><span><b>Индекс риска скама</b></span><span class="rsc ${cls}">${r.level === 'unknown' ? '—' : r.score}<small>/100 · ${RISK_LBL[r.level]}</small></span></div>
     <div class="rbar"><i class="${cls}" style="width:${r.level === 'unknown' ? 0 : Math.max(r.score, 3)}%"></i></div>
@@ -374,7 +374,7 @@ function tgList(w) {
 function scanResultHtml(p, meta) {
   const r = p.risk, cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
   const verdict = p.status_text || { low: 'Явных признаков скама не найдено', mid: 'Есть тревожные признаки, будь осторожен', high: 'Высокий риск скама, лучше не вкладывать', unknown: 'Данных пока мало для уверенной оценки' }[r.level];
-  const rows = r.reasons.map(x => `<li class="${x.bad ? 'bad' : 'ok'}">${x.bad ? '!' : '✓'} ${esc(x.t)}</li>`).join('');
+  const rows = r.reasons.map(x => `<li class="${x.bad ? 'bad' : x.info ? 'info' : 'ok'}">${x.bad ? '!' : x.info ? 'i' : '✓'} ${esc(x.t)}</li>`).join('');
   const w = p.ext && p.ext.web;
   const web = w ? `<div class="crow2" style="display:block"><b class="sm" style="max-width:none;text-align:left">В сети: ${esc(({ positive: 'в основном положительно', mixed: 'мнения разные', negative: 'пишут о проблемах', no_data: 'независимых данных не нашли' })[w.verdict])}</b>
       ${w.summary ? `<div class="muted" style="margin-top:4px">${esc(w.summary)}</div>` : ''}
@@ -394,7 +394,7 @@ function checkSheet(prefill) {
     <p class="muted">Вставь адрес сайта, бота или канала. Разберу, что это за проект, найду упоминания и выводы в сети и в Telegram, оценю риски.</p>
     <label class="f"><span>Ссылка</span><input id="chk_url" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="example.com или t.me/name_bot" value="${esc(prefill || '')}"></label>
     <button class="btn main block" data-act="runcheck">${ic('shield', 18)} Проверить</button>
-    <div class="hint" style="margin-top:8px">Результат автоматический, это подсказка, а не гарантия. Свежие проверки хранятся 12 часов и лимит не тратят.</div>`);
+    <div class="hint" style="margin-top:8px">Результат автоматический, это подсказка, а не гарантия. Каждая проверка ищет заново и тратит одну попытку. Если случилась ошибка, попытка не списывается.</div>`);
   setTimeout(() => { const i = $('#chk_url'); if (i && !prefill) i.focus(); }, 150);
 }
 async function runCheck() {

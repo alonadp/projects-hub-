@@ -2,11 +2,11 @@
 import asyncio
 import logging
 import time
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from . import config, db, services
+from . import config, db, services, siteinfo
 
 log = logging.getLogger("monitor")
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ProjectsHubMonitor/1.0)"}
@@ -16,7 +16,16 @@ OK_EXTRA = {401, 403, 405, 429}  # антибот-защита отвечает 
 async def probe(client: httpx.AsyncClient, url: str):
     t0 = time.monotonic()
     try:
-        r = await client.get(url, timeout=12, follow_redirects=True, headers=HEADERS)
+        # переходы делаем сами и каждый адрес проверяем: перенаправление не должно вести внутрь сервера
+        for _ in range(6):
+            if not await asyncio.to_thread(siteinfo._public_ip, urlparse(url).hostname or ""):
+                return False, None, None
+            r = await client.get(url, timeout=12, follow_redirects=False, headers=HEADERS)
+            if r.status_code not in (301, 302, 303, 307, 308) or not r.headers.get("location"):
+                break
+            url = urljoin(url, r.headers["location"])
+        else:
+            return False, None, r.status_code
         ms = int((time.monotonic() - t0) * 1000)
         ok = r.status_code < 400 or r.status_code in OK_EXTRA
         host = (urlparse(url).hostname or "").lower()

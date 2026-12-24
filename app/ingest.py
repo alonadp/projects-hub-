@@ -82,6 +82,15 @@ def strip_ref(url: str) -> tuple[str, bool]:
     return urlunsplit((p.scheme, p.netloc, path, urlencode(keep), "")), had
 
 
+def dup_key(url: str) -> str:
+    """Как url_key, но без реф-частей и с остальными параметрами: ?id=1 и ?id=2 — разные проекты."""
+    clean, _ = strip_ref(url)
+    query = urlsplit(clean).query
+    if _host(clean) in ("t.me", "telegram.me") or not query:
+        return url_key(clean)
+    return url_key(clean) + "?" + urlencode(sorted(parse_qsl(query, keep_blank_values=True)))
+
+
 TG_REF_RE = re.compile(r"^(\D*)(\d{5,12})$")
 
 
