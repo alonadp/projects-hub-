@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS tg_index(username TEXT NOT NULL, mid INTEGER NOT NULL
 CREATE INDEX IF NOT EXISTS idx_tgindex_ts ON tg_index(ts);
 CREATE TABLE IF NOT EXISTS check_log(user_id INTEGER NOT NULL, key TEXT NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_checklog_user ON check_log(user_id, ts);
+CREATE TABLE IF NOT EXISTS deals(                 -- раздел «Халява»
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, section TEXT NOT NULL,
+  brand TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, how TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '', until_ts INTEGER NOT NULL DEFAULT 0, src TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending', ts INTEGER NOT NULL          -- pending | approved | rejected
+);
+CREATE TABLE IF NOT EXISTS deal_channels(username TEXT PRIMARY KEY, section TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS deal_seen(username TEXT NOT NULL, mid INTEGER NOT NULL, PRIMARY KEY(username, mid));
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL, kind TEXT NOT NULL, project_id INTEGER,

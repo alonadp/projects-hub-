@@ -20,7 +20,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import check, config, db, ingest, jobs, monitor, services, siteinfo, social, webintel
+from . import check, config, db, deals, ingest, jobs, monitor, services, siteinfo, social, webintel
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -887,7 +887,106 @@ async def cmd_admin(m: Message):
         "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
         "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
         "/check ссылка — проверка на скам · /pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
+        "Халява: /dealwatch — каналы · /deals — очередь · /deal — добавить вручную\n"
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
+
+
+# ───────────── халява ─────────────
+def deal_card(d: dict) -> str:
+    lines = [f"🎁 <b>{e(d['title'])}</b>", f"{deals.SECTIONS[d['section']]}" + (f" · {e(d['brand'])}" if d["brand"] else "")]
+    if d["how"]:
+        lines.append(e(d["how"]))
+    if d["code"]:
+        lines.append(f"Код: <code>{e(d['code'])}</code>")
+    if d["until_ts"]:
+        lines.append("До " + time.strftime("%d.%m.%Y", time.gmtime(d["until_ts"])))
+    lines.append(f"Ссылка: {e(d['url'])}" if d["url"] else "Ссылки нет")
+    if d.get("blocked"):
+        lines.append("⚠️ <b>Ссылка есть в списках фишинга!</b>")
+    if d["src"]:
+        lines.append(f'<a href="{e(d["src"])}">Исходный пост</a>')
+    return "\n".join(lines)
+
+
+async def notify_admins_deals(ids: list[int]) -> None:
+    if not bot:
+        return
+    for did in ids:
+        d = await deals.card(did)
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Одобрить", callback_data=f"deal:ap:{did}"),
+            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"deal:rj:{did}"),
+        ]])
+        for admin in config.ADMIN_IDS:
+            try:
+                await bot.send_message(admin, deal_card(d), reply_markup=kb, disable_web_page_preview=True)
+            except Exception:
+                log.exception("cannot notify admin %s", admin)
+            await asyncio.sleep(0.05)
+
+
+@router.callback_query(F.data.startswith("deal:"))
+async def cb_deal(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer("Нет доступа", show_alert=True)
+    _, action, raw = c.data.split(":")
+    status, verdict = ("approved", "✅ Опубликовано") if action == "ap" else ("rejected", "❌ Отклонено")
+    await db.run("UPDATE deals SET status=? WHERE id=?", (status, int(raw)))
+    await c.message.edit_text(f"{c.message.html_text}\n\n<b>{verdict}</b>", reply_markup=None, disable_web_page_preview=True)
+    await c.answer(verdict)
+
+
+@router.message(Command("dealwatch"))
+async def cmd_dealwatch(m: Message, command: CommandObject):
+    """/dealwatch vibe|ua @канал … — брать халяву из этих каналов"""
+    if not is_admin(m.from_user.id):
+        return
+    from . import tgindex, userbot
+    args = (command.args or "").replace(",", " ").split()
+    if len(args) < 2 or args[0] not in deals.SECTIONS:
+        rows = await db.q("SELECT username, section FROM deal_channels ORDER BY section, username")
+        have = "\n".join(f"{deals.SECTIONS[r['section']]}: @{e(r['username'])}" for r in rows) or "пока ни одного"
+        return await m.answer("Формат: <code>/dealwatch vibe @канал1 @канал2</code> или <code>/dealwatch ua @канал</code>\n\nСейчас:\n" + have)
+    if not userbot.CLIENT:
+        return await m.answer("Нет входа Telethon, читать каналы нечем. Добавить вручную можно командой /deal")
+    await m.answer("Читаю каналы, это займёт немного времени…")
+
+    async def job():
+        lines = []
+        for r, ok, msg in await tgindex.add_many(userbot.CLIENT, args[1:20]):
+            if ok:
+                await deals.add_channel(tgindex.norm(r), args[0])
+            lines.append(f"{'✅' if ok else '❌'} {e(r)}: {e(msg)}")
+        new = await deals.collect()
+        await m.answer("\n".join(lines) + f"\n\nНашла предложений на одобрение: {len(new)}")
+        await notify_admins_deals(new)
+
+    asyncio.create_task(job())
+
+
+@router.message(Command("deals"))
+async def cmd_deals(m: Message):
+    """/deals — поискать новые предложения сейчас и показать очередь"""
+    if not is_admin(m.from_user.id):
+        return
+    await deals.collect()
+    ids = [r["id"] for r in await db.q("SELECT id FROM deals WHERE status='pending' ORDER BY ts DESC LIMIT 10")]
+    if not ids:
+        return await m.answer("Новых предложений нет. Каналы: /dealwatch, вручную: /deal")
+    await notify_admins_deals(ids)
+
+
+@router.message(Command("deal"))
+async def cmd_deal(m: Message, command: CommandObject):
+    """/deal vibe|ua | что дают | https://ссылка | условия"""
+    if not is_admin(m.from_user.id):
+        return
+    parts = [x.strip() for x in (command.args or "").split("|")]
+    if len(parts) < 2 or parts[0] not in deals.SECTIONS:
+        return await m.answer("Формат:\n<code>/deal ua | Скидка 20% на всё | https://сайт | условия</code>\nРазделы: vibe, ua")
+    url = await deals.clean_url(parts[2]) if len(parts) > 2 else ""
+    did = await deals.add(parts[0], parts[1], url=url, how=parts[3] if len(parts) > 3 else "", status="approved")
+    await m.answer("✅ Опубликовано" if did else "Не добавила: слишком коротко или такое уже есть")
 
 
 # ───────────── скриншоты проектов ─────────────

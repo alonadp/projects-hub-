@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import check, config, db, ingest, match, risk, services, siteinfo, social, webintel
+from . import check, config, db, deals, ingest, match, risk, services, siteinfo, social, webintel
 from .auth import current_user
 from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
                   notify_admins_proof, notify_users)
@@ -594,6 +594,14 @@ async def pay(body: PayIn, user=Depends(current_user)):
         prices=[LabeledPrice(label=name[:32], amount=price)],
     )
     return {"link": link, "stars": price}
+
+
+# ───────────── халява ─────────────
+@router.get("/deals")
+async def deals_list(section: str = "vibe", user=Depends(current_user)):
+    if section not in deals.SECTIONS:
+        raise HTTPException(400, "Неизвестный раздел")
+    return {"items": await deals.listing(section)}
 
 
 # ───────────── радар (только админ) ─────────────

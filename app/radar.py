@@ -86,7 +86,7 @@ async def collect(days: int = 7) -> dict[str, dict]:
     since = int(time.time()) - days * DAY
     out: dict[str, dict] = {}
     rows = await db.q("""SELECT i.username, i.ts, i.text, i.links, COALESCE(w.subs, 0) subs FROM tg_index i
-                         LEFT JOIN tg_watch w ON w.username=i.username WHERE i.ts>=? ORDER BY i.ts DESC LIMIT 20000""", (since,))
+                         LEFT JOIN tg_watch w ON w.username=i.username WHERE i.ts>=? AND i.username NOT IN (SELECT username FROM deal_channels) ORDER BY i.ts DESC LIMIT 20000""", (since,))
     for r in rows:
         text = r["text"] or ""
         blob = text + " " + (r["links"] or "")
@@ -144,7 +144,7 @@ async def collect_promos(days: int = 21) -> int:
     now = int(time.time())
     found: dict[tuple, dict] = {}
     rows = await db.q("""SELECT username, ts, text, links FROM tg_index WHERE ts>=? AND (blob LIKE '%код%' OR blob LIKE '%promo%' OR blob LIKE '%купон%'
-                         OR blob LIKE '%coupon%' OR blob LIKE '%code%') ORDER BY ts DESC LIMIT 20000""", (since,))
+                         OR blob LIKE '%coupon%' OR blob LIKE '%code%') AND username NOT IN (SELECT username FROM deal_channels) ORDER BY ts DESC LIMIT 20000""", (since,))
     for r in rows:
         text = r["text"] or ""
         urls = [u for u in (services.normalize_url(x) for x in ingest.extract_urls(text + " " + (r["links"] or ""))) if _good_url(u)]
