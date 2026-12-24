@@ -193,7 +193,8 @@ def to_text(r: dict) -> str:
             lines.append(f"Найдено страниц: {w['found']}, с упоминанием сайта: {w.get('checked', 0)}")
         for s in [s for s in (w.get("sources") or []) if not s.get("bare")][:3]:
             link = ingest.strip_ref(s["url"])[0] if ingest.strip_ref(s["url"])[1] else s["url"]
-            lines.append(f"• <a href=\"{e(link, quote=True)}\">{e(s['title'])}</a>")
+            mark = "📢 реклама: " if s.get("tone") == "promo" else ""  # чтобы рекламу не приняли за отзыв
+            lines.append(f"• {mark}<a href=\"{e(link, quote=True)}\">{e(s['title'])}</a>")
     else:
         lines.append("\nОтзывы в сети найти не удалось, поисковик не ответил.")
     if r.get("catalog_id"):
