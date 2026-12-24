@@ -205,6 +205,9 @@ async def run_scheduler(bot) -> None:
                 if config.RADAR and await tgindex.count():
                     from . import radar
                     log.info("radar: %s", await radar.run())
+                from . import deals
+                from .bot import notify_admins_deals
+                await notify_admins_deals(await deals.collect())
             except Exception:
                 log.exception("watch job failed")
             await asyncio.sleep(3 * 3600)

@@ -16,6 +16,7 @@ const S = {
   tab: 'catalog', me: null, cats: [],
   cat: 'all', sort: 'trust', q: '', flt: {},
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
+  deals: {}, dealSection: 'vibe',
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null,
 };
@@ -104,10 +105,11 @@ IC.bolt = '<path d="M13.5 2 4 13.5h6.2L9.5 22 20 9.8h-6.4z"/>';
 IC.eye = '<path fill-rule="evenodd" d="M12 5C6.5 5 2.7 9 1.5 12c1.2 3 5 7 10.5 7s9.3-4 10.5-7C21.3 9 17.5 5 12 5zm0 3.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z"/>';
 IC.users = '<circle cx="9" cy="8" r="3.8"/><path d="M1.5 20c.5-3.8 3.4-6 7.5-6s7 2.2 7.5 6z"/><circle cx="17.5" cy="9" r="3"/><path d="M17.5 14c3 0 5 1.8 5.5 6h-5.2c-.2-2.4-1-4.3-2.6-5.4.6-.4 1.4-.6 2.3-.6z"/>';
 IC.copy = '<path d="M8 3h9a2 2 0 0 1 2 2v11h-2V5H8V3zm-3 4h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/>';
+IC.t_deals = '<path d="M3 8h18v4H3zM4.5 13h6.5v8H4.5zM13 13h6.5v8H13z"/><path class="s" style="stroke-width:2" d="M12 8C9 8 7 6.8 7 5.3S9.4 3 12 8c2.600-5 5-4.200 5-2.700S15 8 12 8z"/>';
 IC.tg = IC.send; IC.check = IC.tasks; IC.spark = IC.other; IC.t_feed = IC.chat; IC.t_fav = IC.star;
 const ic = (n, sz = 18) => `<svg class="ic" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${IC[n] || ''}</svg>`;
 const catHtml = k => { const c = S.cats.find(x => x.key === k); return c ? `${ic(k, 14)}<span>${esc(c.name)}</span>` : esc(k); };
-const TABS = [['catalog', 'Каталог'], ['feed', 'Лента'], ['fav', 'Избранное'], ['rating', 'Рейтинг'], ['profile', 'Профиль']];
+const TABS = [['catalog', 'Каталог'], ['deals', 'Халява'], ['feed', 'Лента'], ['fav', 'Избранное'], ['rating', 'Рейтинг'], ['profile', 'Профиль']];
 const vbadge = (p, sz = 15) => p.verified ? `<span class="vb" title="Проверено командой">${ic('shield', sz)}</span>` : '';
 const money = n => `${ic('star', 14)} ${n}`;
 const dateStr = ts => new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
@@ -205,6 +207,23 @@ function listHtml() {
   const list = filtered();
   if (!list.length) return '<div class="empty">Ничего не найдено.<br>Добавь проект — он появится после модерации.</div>';
   return `<div class="found">Найдено: ${list.length}</div>` + list.map(card).join('');
+}
+const DEAL_SECTIONS = [['vibe', '🤖 Вайбкодерам'], ['ua', '🇺🇦 Акции Украины']];
+function dealCard(d) {
+  return `<section class="box deal">
+    ${d.brand ? `<small class="muted">${esc(d.brand)}</small>` : ''}
+    <b class="dtitle">${esc(d.title)}</b>
+    ${d.how ? `<div class="muted">${esc(d.how)}</div>` : ''}
+    <div class="hint">${d.until_ts ? `До ${dateStr(d.until_ts)}` : `Добавлено ${ago(d.ts)}`}</div>
+    ${d.code ? `<button class="btn block" data-act="copycode" data-code="${esc(d.code)}">${ic('copy', 16)} ${esc(d.code)}</button>` : ''}
+    ${d.url ? `<button class="btn main block" data-act="link" data-url="${esc(d.url)}">Забрать ${ic('out', 14)}</button>` : ''}</section>`;
+}
+function dealsView() {
+  const list = S.deals[S.dealSection];
+  return `<div class="title">Халява</div>
+    <div class="chips">${DEAL_SECTIONS.map(([k, n]) => `<button class="chip ${S.dealSection === k ? 'on' : ''}" data-act="dealsec" data-key="${k}">${n}</button>`).join('')}</div>
+    ${!list ? '<div class="empty">Загрузка…</div>' : list.length ? list.map(dealCard).join('') : '<div class="empty">Пока пусто.<br>Скоро здесь появятся бонусы и акции.</div>'}
+    <div class="hint">Условия проверяй на сайте того, кто даёт бонус. Не вводи пароли и сид-фразы ради «подарков».</div>`;
 }
 function favView() {
   if (!S.fav) return '<div class="empty">Загрузка…</div>';
@@ -721,12 +740,13 @@ function render() {
   } else {
     $('#tabs').innerHTML = TABS.map(([k, n]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-key="${k}">
       ${ic('t_' + k, 24)}${n}</button>`).join('');
-    view.innerHTML = { catalog: catalogView, feed: feedView, fav: favView, rating: ratingView, profile: profileView }[S.tab]();
+    view.innerHTML = { catalog: catalogView, deals: dealsView, feed: feedView, fav: favView, rating: ratingView, profile: profileView }[S.tab]();
   }
   syncBack();
 }
 async function loadTab(tab) {
   if (tab === 'catalog') { const r = await api('/projects'); S.items = r.items; S.featured = r.featured || []; }
+  if (tab === 'deals') S.deals[S.dealSection] = (await api('/deals?section=' + S.dealSection)).items;
   if (tab === 'fav') S.fav = (await api('/favorites')).items;
   if (tab === 'feed') S.feed = (await api('/feed')).items;
   if (tab === 'rating') S.board = await api('/leaderboard');
@@ -740,6 +760,8 @@ const actions = {
     await loadTab(S.tab); if (S.pid == null) render();
   },
   open: (el) => openProject(+el.dataset.id),
+  async dealsec(el) { S.dealSection = el.dataset.key; hap(); render(); await loadTab('deals'); if (S.tab === 'deals' && S.pid == null) render(); },
+  async copycode(el) { try { await navigator.clipboard.writeText(el.dataset.code); toast('Код скопирован'); } catch (e) { toast(el.dataset.code); } },
   back: () => closeProject(),
   flt(el) { S.flt[el.dataset.key] = !S.flt[el.dataset.key]; hap(); render(); },
   cat(el) { S.cat = el.dataset.key; hap(); render(); },
