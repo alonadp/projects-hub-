@@ -10,6 +10,7 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
+    BotCommand,
     BufferedInputFile,
     CallbackQuery,
     InlineKeyboardButton,
@@ -41,6 +42,12 @@ def e(s) -> str:
 
 def app_url(pid: int | None = None) -> str:
     return f"{config.WEBAPP_URL}/?p={pid}" if pid else f"{config.WEBAPP_URL}/"
+
+
+def start_kb(pid: int | None = None) -> InlineKeyboardMarkup:
+    kb = open_kb(pid)
+    kb.inline_keyboard.append([InlineKeyboardButton(text="🎁 Халява", callback_data="hal:menu")])
+    return kb
 
 
 def open_kb(pid: int | None = None, label: str = "🚀 Открыть каталог") -> InlineKeyboardMarkup:
@@ -150,7 +157,7 @@ async def cmd_start(m: Message, command: CommandObject):
         "• добавь в избранное — и я напишу, если проект упадёт или вернётся\n"
         "• отзывы с пруфами, уровни и бейджи\n\n"
         "<i>Меньше поиска. Больше возможностей.</i>\n\nЖми кнопку ниже 👇",
-        reply_markup=open_kb(pid),
+        reply_markup=start_kb(pid),
     )
 
 
@@ -908,6 +915,49 @@ def deal_card(d: dict) -> str:
     return "\n".join(lines)
 
 
+def halyava_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=name, callback_data=f"hal:{key}")] for key, name in deals.SECTIONS.items()])
+
+
+async def halyava_text(section: str) -> str:
+    parts = [f"<b>{deals.SECTIONS[section]}</b>"]
+    for d in await deals.listing(section):
+        lines = [f"🎁 <b>{e(d['title'])}</b>" + (f" · {e(d['brand'])}" if d["brand"] else "")]
+        if d["how"]:
+            lines.append(e(d["how"]))
+        if d["code"]:
+            lines.append(f"Код: <code>{e(d['code'])}</code>")
+        if d["until_ts"]:
+            lines.append("До " + time.strftime("%d.%m", time.gmtime(d["until_ts"])))
+        if d["url"]:
+            lines.append(f'<a href="{e(d["url"])}">Забрать</a>')
+        block = "\n".join(lines)
+        if len("\n\n".join(parts + [block])) > 3800:  # предел сообщения Telegram
+            break
+        parts.append(block)
+    if len(parts) == 1:
+        parts.append("Пока пусто, загляни завтра.")
+    else:
+        parts.append("<i>Условия проверяй на сайте того, кто даёт бонус.</i>")
+    return "\n\n".join(parts)
+
+
+@router.message(Command("halyava"))
+async def cmd_halyava(m: Message):
+    if m.chat.type == "private":
+        await m.answer("🎁 <b>Халява</b>: что показать?", reply_markup=halyava_kb())
+
+
+@router.callback_query(F.data.startswith("hal:"))
+async def cb_halyava(c: CallbackQuery):
+    section = c.data.split(":", 1)[1]
+    if section in deals.SECTIONS:
+        await c.message.answer(await halyava_text(section), reply_markup=halyava_kb(), disable_web_page_preview=True)
+    else:
+        await c.message.answer("🎁 <b>Халява</b>: что показать?", reply_markup=halyava_kb())
+    await c.answer()
+
+
 async def notify_admins_deals(ids: list[int]) -> None:
     if not bot:
         return
@@ -969,11 +1019,18 @@ async def cmd_deals(m: Message):
     """/deals — поискать новые предложения сейчас и показать очередь"""
     if not is_admin(m.from_user.id):
         return
-    await deals.collect()
-    ids = [r["id"] for r in await db.q("SELECT id FROM deals WHERE status='pending' ORDER BY ts DESC LIMIT 10")]
-    if not ids:
-        return await m.answer("Новых предложений нет. Каналы: /dealwatch, вручную: /deal")
-    await notify_admins_deals(ids)
+    await m.answer("Ищу в интернете и в каналах, это пара минут…")
+
+    async def job():
+        await deals.find()
+        ids = [r["id"] for r in await db.q("SELECT id FROM deals WHERE status='pending' ORDER BY ts DESC LIMIT 10")]
+        if ids:
+            await notify_admins_deals(ids)
+        else:
+            why = "" if deals.ai_enabled() else " Для поиска в интернете нужен ключ нейросети в .env."
+            await m.answer("Новых предложений нет." + why)
+
+    asyncio.create_task(job())
 
 
 @router.message(Command("deal"))
@@ -1179,6 +1236,12 @@ async def run_bot() -> None:
         config.BOT_USERNAME = (await bot.get_me()).username or ""
     except Exception:
         log.exception("get_me")
+    try:
+        await bot.set_my_commands([BotCommand(command="start", description="Главное меню"),
+                                   BotCommand(command="check", description="Проверить ссылку на скам"),
+                                   BotCommand(command="halyava", description="Бонусы и акции")])
+    except Exception:
+        log.exception("bot commands")
     try:
         if config.WEBAPP_URL:
             await bot.set_chat_menu_button(

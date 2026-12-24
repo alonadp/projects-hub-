@@ -112,6 +112,48 @@ async def card(deal_id: int) -> dict | None:
     return d
 
 
+# что ищем в интернете; {month} подставляется, чтобы поисковик отдавал свежее
+QUERIES = {
+    "vibe": ["free AI API credits {month}", "бесплатные кредиты нейросети для разработчиков {month}", "free tier AI coding tool promo {month}"],
+    "ua": ["акції та знижки Україна {month}", "Rozetka бонус промокод {month}", "Ашан Сільпо АТБ акції знижки {month}"],
+}
+WEB_PER_QUERY = 4  # сколько результатов одного запроса отдаём нейросети
+
+
+async def search_web() -> list[int]:
+    """Сам ищет предложения в интернете. Без нейросети не работает: в выдаче слишком много мусора."""
+    if not ai_enabled():
+        return []
+    from . import webintel
+    today = dt.datetime.now(dt.timezone.utc)
+    now, new = int(time.time()), []
+    for section, queries in QUERIES.items():
+        for query in queries:
+            for res in (await webintel._search(query.format(month=today.strftime("%m.%Y"))))[:WEB_PER_QUERY]:
+                url = res.get("href") or ""
+                if not url.startswith("http") or await db.q1("SELECT 1 x FROM deal_seen WHERE username=? AND mid=0", (url,)):
+                    continue
+                d = await _ask_ai(f"Раздел: {section}\nСегодня {today:%Y-%m-%d}. Это результат поиска, а не пост: подходит только конкретное действующее "
+                                  f"предложение, а не подборка или статья.\nСсылки из поста:\n{url}\n\n"
+                                  f"<post>\n{res.get('title') or ''}\n{(res.get('body') or '')[:1500]}\n</post>")
+                if d is None:
+                    continue
+                await db.run("INSERT OR IGNORE INTO deal_seen(username, mid) VALUES(?,0)", (url,))
+                ends = _until(d.get("until") or "")
+                if not d.get("is_deal") or 0 < ends < now:
+                    continue
+                did = await add(section, str(d.get("title") or ""), brand=str(d.get("brand") or ""), how=str(d.get("how") or ""),
+                                code=str(d.get("code") or ""), url=await clean_url(url), until=ends, src=url)
+                if did:
+                    new.append(did)
+    return new
+
+
+async def find() -> list[int]:
+    """Всё сразу: посты каналов и поиск в интернете."""
+    return await collect() + await search_web()
+
+
 async def add_channel(username: str, section: str) -> None:
     await db.run("INSERT INTO deal_channels(username, section) VALUES(?,?) ON CONFLICT(username) DO UPDATE SET section=excluded.section",
                  (username, section))
