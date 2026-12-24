@@ -222,6 +222,7 @@ function dealsView() {
   const list = S.deals[S.dealSection];
   return `<div class="title">Халява</div>
     <div class="chips">${DEAL_SECTIONS.map(([k, n]) => `<button class="chip ${S.dealSection === k ? 'on' : ''}" data-act="dealsec" data-key="${k}">${n}</button>`).join('')}</div>
+    ${S.me && S.me.is_admin ? '<button class="btn block" style="margin-bottom:10px" data-act="dealrefresh">🔄 Обновить</button>' : ''}
     ${!list ? '<div class="empty">Загрузка…</div>' : list.length ? list.map(dealCard).join('') : '<div class="empty">Пока пусто.<br>Скоро здесь появятся бонусы и акции.</div>'}
     <div class="hint">Условия проверяй на сайте того, кто даёт бонус. Не вводи пароли и сид-фразы ради «подарков».</div>`;
 }
@@ -761,6 +762,14 @@ const actions = {
   },
   open: (el) => openProject(+el.dataset.id),
   async dealsec(el) { S.dealSection = el.dataset.key; hap(); render(); await loadTab('deals'); if (S.tab === 'deals' && S.pid == null) render(); },
+  async dealrefresh(el) {
+    const sec = S.dealSection; el.disabled = true; el.textContent = 'Ищу, это пара минут…';
+    try {
+      const r = await api('/deals/refresh?section=' + sec, { method: 'POST' });
+      S.deals[sec] = r.items;
+      toast(r.running ? 'Ещё ищу, загляни через пару минут' : r.added ? `Добавлено новых: ${r.added}` : 'Нового пока нет');
+    } finally { if (S.tab === 'deals' && S.pid == null) render(); }
+  },
   async copycode(el) { try { await navigator.clipboard.writeText(el.dataset.code); toast('Код скопирован'); } catch (e) { toast(el.dataset.code); } },
   back: () => closeProject(),
   flt(el) { S.flt[el.dataset.key] = !S.flt[el.dataset.key]; hap(); render(); },

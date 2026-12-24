@@ -894,7 +894,7 @@ async def cmd_admin(m: Message):
         "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
         "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
         "/check ссылка — проверка на скам · /pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
-        "Халява: /dealwatch — каналы · /deals — очередь · /deal — добавить вручную\n"
+        "Халява: /dealwatch — каналы · /deals — обновить · /deal — добавить вручную\n"
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
 
 
@@ -913,9 +913,6 @@ def deal_card(d: dict) -> str:
     if d["src"]:
         lines.append(f'<a href="{e(d["src"])}">Исходный пост</a>')
     return "\n".join(lines)
-
-
-ASK_QUERIES = {"vibe": "найди халяву для вайбкодеров", "ua": "найди акции и скидки в магазинах Украины"}
 
 
 async def send_list(m: Message, uid: int, query: str) -> None:
@@ -960,8 +957,38 @@ async def on_deal_question(m: Message):
     await send_list(m, m.from_user.id, m.text)
 
 
-def halyava_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=name, callback_data=f"hal:{key}")] for key, name in deals.SECTIONS.items()])
+def halyava_kb(section: str | None = None, uid: int = 0) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text=name, callback_data=f"hal:{key}")] for key, name in deals.SECTIONS.items()]
+    if section and is_admin(uid):
+        rows.insert(0, [InlineKeyboardButton(text="🔄 Обновить", callback_data=f"hal:refresh:{section}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def halyava_text(section: str) -> str:
+    parts = [f"<b>{deals.SECTIONS[section]}</b>"]
+    for d in await deals.listing(section):
+        lines = [f"🎁 <b>{e(d['title'])}</b>" + (f" · {e(d['brand'])}" if d["brand"] else "")]
+        if d["how"]:
+            lines.append(e(d["how"]))
+        if d["code"]:
+            lines.append(f"Код: <code>{e(d['code'])}</code>")
+        if d["until_ts"]:
+            lines.append("До " + time.strftime("%d.%m", time.gmtime(d["until_ts"])))
+        if d["url"]:
+            lines.append(f'<a href="{e(d["url"])}">Забрать</a>')
+        block = "\n".join(lines)
+        if len("\n\n".join(parts + [block])) > 3800:  # предел сообщения Telegram
+            break
+        parts.append(block)
+    if len(parts) == 1:
+        parts.append("Пока пусто.")
+    else:
+        parts.append("<i>Найдено автоматически. Условия проверяй на сайте того, кто даёт бонус.</i>")
+    return "\n\n".join(parts)
+
+
+async def show_section(m: Message, section: str, uid: int) -> None:
+    await m.answer(await halyava_text(section), reply_markup=halyava_kb(section, uid), disable_web_page_preview=True)
 
 
 @router.message(Command("halyava"))
@@ -970,17 +997,35 @@ async def cmd_halyava(m: Message, command: CommandObject):
         return
     if (command.args or "").strip():
         return await send_list(m, m.from_user.id, command.args.strip()[:120])
-    await m.answer("🎁 <b>Халява</b>: выбери раздел или просто напиши, что найти, например «найди халяву для вайбкодеров».", reply_markup=halyava_kb())
+    await m.answer("🎁 <b>Халява</b>: выбери раздел.", reply_markup=halyava_kb())
 
 
 @router.callback_query(F.data.startswith("hal:"))
 async def cb_halyava(c: CallbackQuery):
-    section = c.data.split(":", 1)[1]
-    await c.answer()  # сразу: поиск дольше, чем Telegram ждёт ответ на кнопку
-    if section in ASK_QUERIES:
-        await send_list(c.message, c.from_user.id, ASK_QUERIES[section])
-    else:
-        await c.message.answer("🎁 <b>Халява</b>: выбери раздел или напиши, что найти.", reply_markup=halyava_kb())
+    parts = c.data.split(":")
+    section = parts[-1]
+    if section not in deals.SECTIONS:
+        await c.answer()
+        return await c.message.answer("🎁 <b>Халява</b>: выбери раздел.", reply_markup=halyava_kb())
+    if parts[1] != "refresh":
+        await c.answer()
+        return await show_section(c.message, section, c.from_user.id)
+    if not is_admin(c.from_user.id):
+        return await c.answer("Обновляет только админ", show_alert=True)
+    await c.answer("Ищу, это пара минут")
+
+    async def job():
+        try:
+            new = await deals.find(section)
+            why = "" if deals.ai_enabled() else " Для поиска нужен ключ нейросети в .env."
+            await c.message.answer(f"Добавила новых: {len(new)}." if new else "Нового не нашла." + why)
+            await show_section(c.message, section, c.from_user.id)
+            await notify_admins_deals(new)
+        except Exception:
+            log.exception("deals refresh")
+            await c.message.answer("Не получилось обновить, попробуй позже.")
+
+    asyncio.create_task(job())
 
 
 async def notify_admins_deals(ids: list[int]) -> None:
@@ -988,10 +1033,7 @@ async def notify_admins_deals(ids: list[int]) -> None:
         return
     for did in ids:
         d = await deals.card(did)
-        kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="✅ Одобрить", callback_data=f"deal:ap:{did}"),
-            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"deal:rj:{did}"),
-        ]])
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🗑 Убрать из раздела", callback_data=f"deal:rj:{did}")]])
         for admin in config.ADMIN_IDS:
             try:
                 await bot.send_message(admin, deal_card(d), reply_markup=kb, disable_web_page_preview=True)
@@ -1005,7 +1047,7 @@ async def cb_deal(c: CallbackQuery):
     if not is_admin(c.from_user.id):
         return await c.answer("Нет доступа", show_alert=True)
     _, action, raw = c.data.split(":")
-    status, verdict = ("approved", "✅ Опубликовано") if action == "ap" else ("rejected", "❌ Отклонено")
+    status, verdict = ("approved", "✅ Опубликовано") if action == "ap" else ("rejected", "🗑 Убрано")
     await db.run("UPDATE deals SET status=? WHERE id=?", (status, int(raw)))
     await c.message.edit_text(f"{c.message.html_text}\n\n<b>{verdict}</b>", reply_markup=None, disable_web_page_preview=True)
     await c.answer(verdict)
@@ -1033,7 +1075,7 @@ async def cmd_dealwatch(m: Message, command: CommandObject):
                 await deals.add_channel(tgindex.norm(r), args[0])
             lines.append(f"{'✅' if ok else '❌'} {e(r)}: {e(msg)}")
         new = await deals.collect()
-        await m.answer("\n".join(lines) + f"\n\nНашла предложений на одобрение: {len(new)}")
+        await m.answer("\n".join(lines) + f"\n\nДобавила предложений: {len(new)}")
         await notify_admins_deals(new)
 
     asyncio.create_task(job())
@@ -1041,19 +1083,16 @@ async def cmd_dealwatch(m: Message, command: CommandObject):
 
 @router.message(Command("deals"))
 async def cmd_deals(m: Message):
-    """/deals — поискать новые предложения сейчас и показать очередь"""
+    """/deals — поискать новые предложения сейчас"""
     if not is_admin(m.from_user.id):
         return
     await m.answer("Ищу в интернете и в каналах, это пара минут…")
 
     async def job():
-        await deals.find()
-        ids = [r["id"] for r in await db.q("SELECT id FROM deals WHERE status='pending' ORDER BY ts DESC LIMIT 10")]
-        if ids:
-            await notify_admins_deals(ids)
-        else:
-            why = "" if deals.ai_enabled() else " Для поиска в интернете нужен ключ нейросети в .env."
-            await m.answer("Новых предложений нет." + why)
+        new = await deals.find()
+        why = "" if deals.ai_enabled() else " Для поиска в интернете нужен ключ нейросети в .env."
+        await m.answer(f"Добавила новых: {len(new)}." if new else "Нового не нашла." + why)
+        await notify_admins_deals(new)
 
     asyncio.create_task(job())
 

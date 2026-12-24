@@ -604,6 +604,21 @@ async def deals_list(section: str = "vibe", user=Depends(current_user)):
     return {"items": await deals.listing(section)}
 
 
+@router.post("/deals/refresh")
+async def deals_refresh(section: str = "vibe", user=Depends(current_user)):
+    _admin(user)
+    if section not in deals.SECTIONS:
+        raise HTTPException(400, "Неизвестный раздел")
+    if not deals.ai_enabled():
+        raise HTTPException(400, "Для поиска нужен ключ нейросети в .env")
+    task = asyncio.create_task(deals.find(section))
+    try:
+        new = await asyncio.wait_for(asyncio.shield(task), 100)  # не успели: поиск доработает сам
+    except asyncio.TimeoutError:
+        return {"running": True, "added": 0, "items": await deals.listing(section)}
+    return {"running": False, "added": len(new), "items": await deals.listing(section)}
+
+
 # ───────────── радар (только админ) ─────────────
 def _admin(user):
     if not user["is_admin"]:

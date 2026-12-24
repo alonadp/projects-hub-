@@ -1,6 +1,7 @@
 """Раздел «Халява»: бонусы для вайбкодеров и акции для Украины.
-Посты берутся из каналов, которые админ добавил командой /dealwatch, нейросеть вытаскивает из них предложение,
-а в приложение оно попадает только после одобрения админом."""
+Бот ищет в интернете и в каналах из /dealwatch, нейросеть отбирает предложения, и новое сразу попадает в раздел.
+Админ получает карточку и может убрать лишнее."""
+import asyncio
 import datetime as dt
 import json
 import logging
@@ -84,12 +85,12 @@ async def clean_url(url: str) -> str:
 
 async def add(section: str, title: str, *, brand: str = "", how: str = "", code: str = "", url: str = "", until: int = 0,
               src: str = "", status: str = "pending", ts: int | None = None) -> int | None:
-    """→ id или None, если такое предложение уже есть."""
+    """→ id или None, если такое предложение уже есть или ссылка в списках фишинга."""
     title = " ".join(title.split())[:90]
     if section not in SECTIONS or len(title) < 5:
         return None
     key = f"{section}|{ingest.dup_key(url) if url else ''}|{code.lower()}|{re.sub(r'[^0-9a-zа-яёіїєґ]+', '', title.lower())}"
-    if await db.q1("SELECT 1 x FROM deals WHERE key=?", (key,)):
+    if await db.q1("SELECT 1 x FROM deals WHERE key=?", (key,)) or (url and (await blocklist.check(url) or {}).get("hit")):
         return None
     return await db.run(
         """INSERT INTO deals(key, section, brand, title, how, code, url, until_ts, src, status, ts) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
@@ -120,7 +121,7 @@ QUERIES = {
 WEB_PER_QUERY = 4  # сколько результатов одного запроса отдаём нейросети
 
 
-async def search_web() -> list[int]:
+async def search_web(only: str | None = None) -> list[int]:
     """Сам ищет предложения в интернете. Без нейросети не работает: в выдаче слишком много мусора."""
     if not ai_enabled():
         return []
@@ -128,7 +129,7 @@ async def search_web() -> list[int]:
     today = dt.datetime.now(dt.timezone.utc)
     now, new = int(time.time()), []
     for section, queries in QUERIES.items():
-        for query in queries:
+        for query in (queries if only in (None, section) else []):
             for res in (await webintel._search(query.format(month=today.strftime("%m.%Y"))))[:WEB_PER_QUERY]:
                 url = res.get("href") or ""
                 if not url.startswith("http") or await db.q1("SELECT 1 x FROM deal_seen WHERE username=? AND mid=0", (url,)):
@@ -143,15 +144,19 @@ async def search_web() -> list[int]:
                 if not d.get("is_deal") or 0 < ends < now:
                     continue
                 did = await add(section, str(d.get("title") or ""), brand=str(d.get("brand") or ""), how=str(d.get("how") or ""),
-                                code=str(d.get("code") or ""), url=await clean_url(url), until=ends, src=url)
+                                code=str(d.get("code") or ""), url=await clean_url(url), until=ends, src=url, status="approved")
                 if did:
                     new.append(did)
     return new
 
 
-async def find() -> list[int]:
-    """Всё сразу: посты каналов и поиск в интернете."""
-    return await collect() + await search_web()
+_find_lock = asyncio.Lock()  # «обновить» и утренний поиск не должны идти одновременно
+
+
+async def find(section: str | None = None) -> list[int]:
+    """Всё сразу: посты каналов и поиск в интернете. → id добавленного."""
+    async with _find_lock:
+        return await collect(section=section) + await search_web(section)
 
 
 # ───────────── список по запросу ─────────────
@@ -219,15 +224,15 @@ async def add_channel(username: str, section: str) -> None:
                  (username, section))
 
 
-async def collect(limit: int | None = None) -> list[int]:
-    """Разбирает свежие посты из каналов раздела. → id новых предложений, ждущих одобрения."""
+async def collect(limit: int | None = None, section: str | None = None) -> list[int]:
+    """Разбирает свежие посты из каналов раздела. → id новых предложений."""
     limit = config.DEALS_PER_RUN if limit is None else limit
     now = int(time.time())
     rows = await db.q(
         """SELECT i.username, i.mid, i.ts, i.text, i.links, c.section FROM tg_index i
            JOIN deal_channels c ON c.username=i.username
-           WHERE i.ts>=? AND NOT EXISTS(SELECT 1 FROM deal_seen s WHERE s.username=i.username AND s.mid=i.mid)
-           ORDER BY i.ts DESC LIMIT 500""", (now - 7 * DAY,))
+           WHERE i.ts>=? AND (? IS NULL OR c.section=?) AND NOT EXISTS(SELECT 1 FROM deal_seen s WHERE s.username=i.username AND s.mid=i.mid)
+           ORDER BY i.ts DESC LIMIT 500""", (now - 7 * DAY, section, section))
     new, asked = [], 0
     for r in rows:
         text = r["text"] or ""
@@ -252,7 +257,7 @@ async def collect(limit: int | None = None) -> list[int]:
         link = str(d.get("url") or "")
         link = await clean_url(link) if link in urls else ""  # ссылка только из самого поста
         did = await add(r["section"], str(d.get("title") or ""), brand=str(d.get("brand") or ""), how=str(d.get("how") or ""),
-                        code=str(d.get("code") or ""), url=link, until=ends, src=post, ts=r["ts"])
+                        code=str(d.get("code") or ""), url=link, until=ends, src=post, status="approved", ts=r["ts"])
         if did:
             new.append(did)
     return new
