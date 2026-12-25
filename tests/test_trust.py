@@ -1,0 +1,53 @@
+"""Проверки того, что уже ломалось. Запуск из папки проекта: python -m unittest discover tests"""
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+# отдельная временная база: настоящую тесты не трогают (задаётся до импорта app)
+os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["BOT_TOKEN"] = ""
+
+from app import check, db, ingest, risk, services  # noqa: E402
+
+
+class Trust(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await db.init()
+        for table in ("projects", "check_log", "ref_rules"):
+            await db.run(f"DELETE FROM {table}")
+
+    async def asyncTearDown(self):
+        await db.close()
+
+    def test_links_in_notifications_are_hidden(self):
+        for text in ("жми https://evil.example/login", "t.me/fake_bot", "evil.com"):
+            self.assertNotIn(text.split()[-1], services.hide_links(text))
+
+    async def test_foreign_ref_is_removed(self):
+        self.assertEqual((await ingest.apply_ref("https://site.example/?ref=STRANGER&id=1"))[0], "https://site.example/?id=1")
+
+    async def test_old_projects_are_cleaned_only_on_go(self):
+        for url in ("https://a.example/?ref=X#/app", "https://b.example/#/start"):
+            await db.run("INSERT INTO projects(name, category, short_desc, url, status, created_at) VALUES('p','c','d',?,'approved',0)", (url,))
+        urls = lambda: db.q("SELECT url FROM projects ORDER BY id")
+        self.assertEqual(len(await ingest.clean_refs()), 1)
+        self.assertEqual((await urls())[0]["url"], "https://a.example/?ref=X#/app")
+        await ingest.clean_refs(apply=True)
+        self.assertEqual([r["url"] for r in await urls()], ["https://a.example/#/app", "https://b.example/#/start"])
+
+    async def test_failed_check_is_not_charged(self):
+        with mock.patch.object(check, "_collect", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                await check.run("example.com", 5)
+        self.assertEqual((await db.q1("SELECT COUNT(*) n FROM check_log"))["n"], 0)
+
+    def test_proof_is_not_counted_twice(self):
+        # три человека: каждый отметил «платит» и приложил пруф
+        r = risk.compute(up=0, down=0, paid=3, unpaid=3, scam=0, proofs=3, uptime=None, online=1, verified=False,
+                         url="https://site.example", domain_created=0, ssl_state=0)
+        self.assertIn("3 из 6 отзывов о выплатах негативные", [x["t"] for x in r["reasons"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

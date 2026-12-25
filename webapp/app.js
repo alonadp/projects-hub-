@@ -277,7 +277,7 @@ function paintProject() {
   const p = S.project, el = $('#pp');
   if (!el) return;
   if (!p) { el.innerHTML = '<div class="empty">Загрузка…</div>'; return; }
-  const status = p.online === 1 ? '<i class="dot on"></i>Онлайн' : p.online === 0 ? '<i class="dot off"></i>Не отвечает' : '<i class="dot"></i>Проверяется';
+  const status = p.online === 1 ? '<i class="dot on"></i>Онлайн' : p.online === 0 ? '<i class="dot off"></i>Не отвечает' : '<i class="dot"></i>Ещё не проверялся';
   const lvl = { good: 'надёжный', mid: 'осторожно', bad: 'риск' }[p.level];
   const total = p.paid + p.unpaid + p.scam;
   const seg = (n, c) => total ? `<i style="width:${n / total * 100}%;background:${c}"></i>` : '';
@@ -293,7 +293,8 @@ function paintProject() {
         <button class="pill sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${ic(p.my_fav ? 'star' : 'staro', 20)}</button>
       </div>
     </section>
-    ${SIMPLE ? '' : `<div class="stats">
+    ${SIMPLE ? `<div class="box trustline"><span class="score ${p.level}">${p.trust}</span><div><b>Доверие из 100 · ${lvl}</b>
+      <small>${p.up + p.down + total + (p.proofs || 0) ? 'по отзывам людей и доступности сайта' : 'отзывов ещё нет, оценка предварительная'}</small></div></div>` : `<div class="stats">
       <div><span class="sc ${p.level}">${p.trust}</span><small>Доверие · ${lvl}</small></div>
       <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
       <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
@@ -336,7 +337,7 @@ function passportHtml(p) {
   if (p.scam) bad.push(`Отметок «скам»: ${p.scam}`);
   if (p.unpaid) bad.push(`Отметок «не платит»: ${p.unpaid}`);
   if (p.online === 0) bad.push('Проект сейчас не отвечает');
-  const st = p.flag || p.scam ? ['bad', 'Есть риск'] : p.verified ? ['good', 'Проверен'] : ['mid', 'Проверяется'];
+  const st = p.flag || p.scam ? ['bad', 'Есть риск'] : p.verified ? ['good', 'Проверен'] : ['mid', 'Не проверен'];
   return `<section class="box pass">
     <div class="rrow"><b style="font-size:17px">Паспорт проекта</b><span class="rsc ${st[0]}" style="font-size:13px">${st[1]}</span></div>
     <div class="ptiles">${t.map(([a, b]) => `<div><small>${esc(a)}</small><b>${esc(String(b))}</b></div>`).join('')}</div>

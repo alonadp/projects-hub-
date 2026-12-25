@@ -133,6 +133,25 @@ async def set_ref_rule(link: str) -> tuple[str, int]:
     return key, n
 
 
+async def clean_refs(apply: bool = False) -> list[tuple[int, str, str, str]]:
+    """Старые проекты с чужими реф-кодами → [(id, поле, было, стало)]. apply=True записывает в базу.
+    Трогаем только ссылки с реф-кодом или с твоим правилом из /ref, остальные не переписываем."""
+    changes = []
+    for p in await db.q("SELECT id, url, tg_url FROM projects WHERE status IN ('approved','pending') ORDER BY id"):
+        for field in ("url", "tg_url"):
+            old = p[field]
+            if not old:
+                continue
+            new, status = await apply_ref(old)
+            if status == "missing" and urlsplit(old).fragment:
+                new += "#" + urlsplit(old).fragment
+            if status != "none" and new != old:
+                changes.append((p["id"], field, old, new))
+                if apply:
+                    await db.run(f"UPDATE projects SET {field}=? WHERE id=?", (new, p["id"]))
+    return changes
+
+
 # ───────────── разбор поста ─────────────
 def _json_from(text: str) -> dict | None:
     m = re.search(r"\{.*\}", text, re.S)

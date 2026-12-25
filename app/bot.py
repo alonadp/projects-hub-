@@ -858,6 +858,28 @@ async def cmd_ref(m: Message, command: CommandObject):
     await m.answer(f"✅ Реф-ссылка для <b>{e(key)}</b> сохранена. Обновлено проектов в базе: {n}.", disable_web_page_preview=True)
 
 
+@router.message(Command("cleanrefs"))
+async def cmd_cleanrefs(m: Message, command: CommandObject):
+    """/cleanrefs — показать чужие реф-коды в старых проектах; /cleanrefs go — убрать"""
+    if not is_admin(m.from_user.id):
+        return
+    apply = (command.args or "").strip().lower() == "go"
+    changes = await ingest.clean_refs(apply)
+    if not changes:
+        return await m.answer("Чужих реф-кодов в проектах нет.")
+    blocks = [f"#{pid}\nбыло: <code>{e(old)}</code>\nстало: <code>{e(new)}</code>" for pid, _, old, new in changes]
+    head = f"✅ Исправила ссылок: {len(changes)}" if apply else f"Нашла ссылок: {len(changes)}. Пока ничего не меняла."
+    text = head
+    for block in blocks:  # длинный список режем на несколько сообщений
+        if len(text) + len(block) > 3500:
+            await m.answer(text, disable_web_page_preview=True)
+            text = ""
+        text += "\n\n" + block
+    if not apply:
+        text += "\n\nЕсли среди них есть твои ссылки, сначала сохрани их через /ref. Убрать чужие: <code>/cleanrefs go</code>"
+    await m.answer(text, disable_web_page_preview=True)
+
+
 @router.message(Command("refs"))
 async def cmd_refs(m: Message):
     if not is_admin(m.from_user.id):
@@ -894,6 +916,7 @@ async def cmd_admin(m: Message):
         "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
         "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
         "/check ссылка — проверка на скам · /pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
+        "/cleanrefs — чужие реф-коды в старых проектах\n"
         "Халява: /dealwatch — каналы · /deals — обновить · /deal — добавить вручную\n"
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
 
