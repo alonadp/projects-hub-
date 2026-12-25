@@ -100,7 +100,7 @@ def enrich(r: dict, uid: int) -> dict:
         "mine": r["submitted_by"] == uid,
         "verified": bool(r["verified"]), "proofs": r["proofs"],
         "min_out": r["min_out"] or _auto_facts(r, site).get("min_out", ""), "invest": r["invest"] or _auto_facts(r, site).get("invest", ""), "difficulty": r["difficulty"], "pay_speed": r["pay_speed"],
-        "checked": r["checked"], "checked_at": r["checked_at"],
+        "checked": r["checked"], "checked_at": r["checked_at"], "geo": r["geo"],
         "featured": r["featured_until"] > now, "featured_until": r["featured_until"],
         "has_owner": bool(r["owner_id"]), "is_owner": bool(r["owner_id"]) and r["owner_id"] == uid,
     }

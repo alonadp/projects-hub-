@@ -205,14 +205,22 @@ async def run_scheduler(bot) -> None:
                 if config.RADAR and await tgindex.count():
                     from . import radar
                     log.info("radar: %s", await radar.run())
-                from . import deals
-                from .bot import notify_admins_deals
-                await notify_admins_deals(await deals.collect())
             except Exception:
                 log.exception("watch job failed")
             await asyncio.sleep(3 * 3600)
 
-    await asyncio.gather(backup_job(), report_job(), digest_job(), intel_job(), watch_job())
+    async def deals_job():
+        """Раз в день ищем халяву и присылаем админам на одобрение."""
+        from . import deals
+        from .bot import notify_admins_deals
+        while True:
+            await asyncio.sleep(_seconds_until(6, 15))  # 06:15 UTC ≈ 08:15 Киев
+            try:
+                await notify_admins_deals(await deals.find())
+            except Exception:
+                log.exception("deals failed")
+
+    await asyncio.gather(backup_job(), report_job(), digest_job(), intel_job(), watch_job(), deals_job())
 
 
 async def send_digest(bot, to_admin_only: bool = False) -> str:

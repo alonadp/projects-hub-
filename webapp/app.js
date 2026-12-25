@@ -3,7 +3,7 @@ const tg = window.Telegram && window.Telegram.WebApp;
 const IN_TG = !!(tg && tg.initData);
 if (tg) {
   tg.ready(); tg.expand();
-  try { tg.setHeaderColor('#050505'); tg.setBackgroundColor('#050505'); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
+  try { tg.setHeaderColor('#08090d'); tg.setBackgroundColor('#08090d'); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
 }
 const params = new URLSearchParams(location.search);
 const DEV = params.get('dev');
@@ -14,7 +14,7 @@ const hap = () => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOcc
 
 const S = {
   tab: 'catalog', me: null, cats: [],
-  cat: 'all', sort: 'trust', q: '', flt: {},
+  section: null, cat: 'all', sort: 'trust', q: '', flt: {},
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
   deals: {}, dealSection: 'vibe',
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
@@ -116,7 +116,9 @@ const dateStr = ts => new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'nu
 
 /* ───────── карточки ───────── */
 function dotHtml(p) { return `<i class="dot ${p.online === 1 ? 'on' : p.online === 0 ? 'off' : ''}"></i>`; }
-function trustRing(p, big) { return `<div class="score ${p.level} ${big ? 'big' : ''}">${p.trust}</div>`; }
+// без единого отзыва и внешних данных число ничего не значит; фишинг и жалобы показываем всегда
+function noData(p) { return !(p.up + p.down + p.paid + p.unpaid + p.scam + (p.proofs || 0)) && !p.ext && !p.flag && p.online !== 0; }
+function trustRing(p, big) { return `<div class="score ${noData(p) ? 'none' : p.level} ${big ? 'big' : ''}">${noData(p) ? '?' : p.trust}</div>`; }
 function card(p) {
   return `<article class="pcard" data-act="open" data-id="${p.id}">
     <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
@@ -165,33 +167,67 @@ const sorters = {
 };
 function filtered() {
   const q = S.q.trim().toLowerCase();
+  const tile = TILES.find(t => t.key === S.section);
   return (S.items || [])
+    .filter(p => !tile || tile.test(p))
     .filter(p => S.cat === 'all' || p.category === S.cat)
     .filter(p => !S.flt.none || p.invest === 'none')
+    .filter(p => !S.flt.ua || p.geo === 'ua' || p.geo === 'world')
     .filter(p => !S.flt.paid || p.proofs > 0 || p.paid > 0)
     .filter(p => !S.flt.fast || /быстр|мгнов|instant|минут/i.test(p.pay_speed || ''))
     .filter(p => !q || p.name.toLowerCase().includes(q) || p.short_desc.toLowerCase().includes(q))
     .sort(sorters[S.sort]);
 }
-function catalogView() {
+/* разделы на главном экране: c — цвет точки и цифры */
+const TILES = [
+  { key: 'none', name: 'Без<br>вложений', c: '#f4a9d4', test: p => p.invest === 'none' },
+  { key: 'mine', name: 'Проверено<br>мной', c: '#f6e04b', test: p => /вывел|выводил/i.test(p.checked || '') },
+  { key: 'tasks', name: 'Задания<br>и видео', c: '#f4f1ea', test: p => p.category === 'tasks' },
+  { key: 'passive', name: 'Пассивный<br>доход', c: '#ff7a2f', test: p => p.category === 'sms' || p.category === 'traffic' },
+  { key: 'games', name: 'Игры<br>и майнинг', c: '#6fb2ff', test: p => p.category === 'games' || p.category === 'mining' },
+];
+function homeView() {
+  const items = S.items || [];
+  const tiles = TILES.map(t => ({ ...t, n: items.filter(t.test).length })).filter(t => t.n);
   return `
-  <header class="top"><h1>Radarapps</h1><button class="add" data-act="addproject">${ic('plus', 14)} Добавить</button></header>
-  <div class="motto"><b>Не трать время на мусор.</b><span>Здесь проверенные проекты. Меньше поиска, больше возможностей.</span></div>
-  <button class="chk" data-act="checksheet">${ic('shield', 26)}<span><b>АНАЛИЗ ПРОЕКТА</b><small>Вставь ссылку на сайт или бота: что это, платит ли, что о ней пишут</small></span></button>
+  <header class="sticker"><span class="st1">ПРОВЕРЬ</span><h1>RADAR<span>APPS</span></h1><span class="st2">СТОП СКАМ</span></header>
+  <div class="motto"><b>Не трать время на мусор</b><span>Узнай, что известно о проекте, до того как вложить.</span></div>
+  <button class="chk" data-act="checksheet"><i class="radar"></i><span><b>Проверить проект по ссылке</b><small>Что известно и что о нём пишут</small></span></button>
+  <div class="tiles">
+    ${tiles.map(t => `<button class="tile" style="--c:${t.c}" data-act="section" data-key="${t.key}"><b>${t.name}</b><i>${t.n}</i></button>`).join('')}
+    <button class="tile" style="--c:#c9f26b" data-act="sos"><b>Попал<br>на скам?</b><i>SOS</i></button>
+  </div>
+  <button class="btn block" data-act="section" data-key="all">Все проекты${S.items ? ' · ' + items.length : ''}</button>
+  <button class="btn block addrow" data-act="addproject">${ic('plus', 14)} Добавить проект</button>
+  <div id="match">${matchHtml()}</div>
+  <div id="feat">${featHtml()}</div>`;
+}
+function sosSheet() {
+  showSheet(`<h3>Попал на скам?</h3><ul class="tips">
+    <li><b>Просят доплатить за вывод</b> («налог», «комиссия», «верификация»): не плати. После оплаты обычно просят ещё.</li>
+    <li><b>Ввёл где-то сид-фразу кошелька:</b> сразу переведи всё на новый кошелёк. Старым больше не пользуйся.</li>
+    <li><b>Подключил кошелёк или что-то подписал:</b> отзови разрешения (revoke) и переведи остаток на новый кошелёк.</li>
+    <li><b>Оставил данные карты:</b> заблокируй карту в приложении банка и позвони в банк.</li>
+    <li><b>Вводил код из Telegram:</b> Настройки → Устройства → заверши чужие сеансы и включи двухэтапную проверку.</li>
+    </ul><p class="muted">Потом сохрани скриншоты и напиши в киберполицию (cyberpolice.gov.ua). Не плати тем, кто обещает вернуть деньги.</p>`);
+}
+function catalogView() {
+  if (!S.section) return homeView();
+  const tile = TILES.find(t => t.key === S.section);
+  return `
+  <header class="top"><h1>${tile ? tile.name.replace('<br>', ' ') : 'Все проекты'}</h1><button class="add" data-act="home">← Разделы</button></header>
   <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект" value="${esc(S.q)}" autocomplete="off"></label>
-  <div class="chips">
+  ${tile ? '' : `<div class="chips">
     <button class="chip ${S.cat === 'all' ? 'on' : ''}" data-act="cat" data-key="all">Все</button>
     ${S.cats.map(c => `<button class="chip ${S.cat === c.key ? 'on' : ''}" data-act="cat" data-key="${c.key}">${ic(c.key, 15)} ${esc(c.name)}</button>`).join('')}
-  </div>
+  </div>`}
   <div class="chips">
-    ${[['none', 'Без вложений'], ['paid', 'Есть выплаты'], ['fast', 'Быстрый вывод']].map(([k, n]) => `<button class="chip ${S.flt[k] ? 'on' : ''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
+    ${[['none', 'Без вложений'], ['paid', 'Есть выплаты'], ['fast', 'Быстрый вывод'], ['ua', '🇺🇦 Доступно в Украине']].map(([k, n]) => `<button class="chip ${S.flt[k] ? 'on' : ''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
   </div>
   <div class="sorts">
     ${SORTS.map(([k, n]) => `<button class="${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
   </div>
-  <div id="match">${matchHtml()}</div>
-  <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>`;
 }
 function featHtml() {
@@ -200,7 +236,7 @@ function featHtml() {
     <div class="fscroll">${S.featured.map(p => `<article class="fcard" data-act="open" data-id="${p.id}">
       <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
       <div class="fb"><b>${esc(p.name)}${vbadge(p, 14)}</b><span>${esc(p.short_desc)}</span></div>
-      <div class="score ${p.level}">${p.trust}</div></article>`).join('')}</div>`;
+      ${trustRing(p)}</article>`).join('')}</div>`;
 }
 function listHtml() {
   if (!S.items) return '<div class="empty">Загрузка…</div>';
@@ -222,6 +258,7 @@ function dealsView() {
   const list = S.deals[S.dealSection];
   return `<div class="title">Халява</div>
     <div class="chips">${DEAL_SECTIONS.map(([k, n]) => `<button class="chip ${S.dealSection === k ? 'on' : ''}" data-act="dealsec" data-key="${k}">${n}</button>`).join('')}</div>
+    ${S.me && S.me.is_admin ? '<button class="btn block" style="margin-bottom:10px" data-act="dealrefresh">🔄 Обновить</button>' : ''}
     ${!list ? '<div class="empty">Загрузка…</div>' : list.length ? list.map(dealCard).join('') : '<div class="empty">Пока пусто.<br>Скоро здесь появятся бонусы и акции.</div>'}
     <div class="hint">Условия проверяй на сайте того, кто даёт бонус. Не вводи пароли и сид-фразы ради «подарков».</div>`;
 }
@@ -272,11 +309,21 @@ function projectShell() {
   return `${IN_TG ? '' : '<div class="backrow"><button class="btn" data-act="back">← Назад</button></div>'}
     <div id="pp"></div><div id="cm"></div>`;
 }
+function safetyTips(p) {
+  const t = ['Не вводи пароли, сид-фразу и коды из SMS или Telegram.'];
+  if (p.category === 'airdrop') t.push('Не подключай основной кошелёк: заведи отдельный, пустой.');
+  if (p.category === 'bots' || p.category === 'tgapps') t.push('Не привязывай к боту основную карту и кошелёк.');
+  if (p.category === 'sms') t.push('Узнай у оператора, сколько стоят SMS и звонки по твоему тарифу.');
+  if (p.category === 'traffic' || p.category === 'mining') t.push('Ставь программы только с официального сайта и помни: они используют твоё устройство и интернет.');
+  if (p.invest === 'small' || p.invest === 'required') t.push('Вкладывай только то, что не жалко потерять, и проверь вывод на малой сумме.');
+  t.push('Просят заплатить, чтобы вывести деньги? Не плати.');
+  return t;
+}
 function paintProject() {
   const p = S.project, el = $('#pp');
   if (!el) return;
   if (!p) { el.innerHTML = '<div class="empty">Загрузка…</div>'; return; }
-  const status = p.online === 1 ? '<i class="dot on"></i>Онлайн' : p.online === 0 ? '<i class="dot off"></i>Не отвечает' : '<i class="dot"></i>Проверяется';
+  const status = p.online === 1 ? '<i class="dot on"></i>Онлайн' : p.online === 0 ? '<i class="dot off"></i>Не отвечает' : '<i class="dot"></i>Ещё не проверялся';
   const lvl = { good: 'надёжный', mid: 'осторожно', bad: 'риск' }[p.level];
   const total = p.paid + p.unpaid + p.scam;
   const seg = (n, c) => total ? `<i style="width:${n / total * 100}%;background:${c}"></i>` : '';
@@ -292,8 +339,9 @@ function paintProject() {
         <button class="pill sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${ic(p.my_fav ? 'star' : 'staro', 20)}</button>
       </div>
     </section>
-    ${SIMPLE ? '' : `<div class="stats">
-      <div><span class="sc ${p.level}">${p.trust}</span><small>Доверие · ${lvl}</small></div>
+    ${SIMPLE ? `<div class="box trustline">${trustRing(p)}<div><b>${noData(p) ? 'Мало данных' : `Доверие из 100 · ${lvl}`}</b>
+      <small>${noData(p) ? 'отзывов ещё нет, будь осторожен' : 'по отзывам, открытым данным и доступности'}</small></div></div>` : `<div class="stats">
+      <div><span class="sc ${noData(p) ? '' : p.level}">${noData(p) ? '?' : p.trust}</span><small>${noData(p) ? 'Мало данных' : `Доверие · ${lvl}`}</small></div>
       <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
       <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
     </div>`}
@@ -319,12 +367,13 @@ function paintProject() {
 }
 let SIMPLE = true;
 const INV = { none: 'Не требуются', small: 'Небольшие', required: 'Нужны' };
+const GEO = { ua: '🇺🇦 Только Украина', world: '🌍 Украина и другие' };
 const DIFF = { low: 'Низкая', mid: 'Средняя', high: 'Высокая' };
 function passportHtml(p) {
   const NA = 'Не указано';
   const pays = Math.max(p.proofs || 0, p.paid || 0); // принятый пруф сам ставит «платит»: это один человек
   const t = [['Минимальный вывод', p.min_out || NA], ['Вложения', INV[p.invest] || NA],
-    ['Проверка выплат', pays ? `Есть подтверждения: ${pays}` : 'Пока нет подтверждений'], ['Сложность', DIFF[p.difficulty] || NA]];
+    ['Проверка выплат', pays ? `Есть подтверждения: ${pays}` : 'Пока нет подтверждений'], ['Сложность', DIFF[p.difficulty] || NA], ['Страны', GEO[p.geo] || '❔ Не проверено']];
   if (p.pay_speed) t.splice(2, 0, ['Скорость выплат', p.pay_speed]);
   const auto = [];
   if (p.online === 1) auto.push('Проект открывается и отвечает');
@@ -335,7 +384,7 @@ function passportHtml(p) {
   if (p.scam) bad.push(`Отметок «скам»: ${p.scam}`);
   if (p.unpaid) bad.push(`Отметок «не платит»: ${p.unpaid}`);
   if (p.online === 0) bad.push('Проект сейчас не отвечает');
-  const st = p.flag || p.scam ? ['bad', 'Есть риск'] : p.verified ? ['good', 'Проверен'] : ['mid', 'Проверяется'];
+  const st = p.flag || p.scam ? ['bad', 'Есть риск'] : p.verified ? ['good', 'Проверен'] : ['mid', 'Не проверен'];
   return `<section class="box pass">
     <div class="rrow"><b style="font-size:17px">Паспорт проекта</b><span class="rsc ${st[0]}" style="font-size:13px">${st[1]}</span></div>
     <div class="ptiles">${t.map(([a, b]) => `<div><small>${esc(a)}</small><b>${esc(String(b))}</b></div>`).join('')}</div>
@@ -728,7 +777,7 @@ function profileView() {
 }
 
 /* ───────── роутинг и рендер ───────── */
-function syncBack() { if (tg) { (S.pid != null || !$('#sheet').hidden) ? tg.BackButton.show() : tg.BackButton.hide(); } }
+function syncBack() { if (tg) { (S.pid != null || !$('#sheet').hidden || (S.tab === 'catalog' && S.section && !S.quiz)) ? tg.BackButton.show() : tg.BackButton.hide(); } }
 function render() {
   const inProject = S.pid != null;
   if (S.quiz && !inProject) { $('#tabs').hidden = true; $('#composer').hidden = true; $('#view').innerHTML = quizView(); return; }
@@ -756,13 +805,25 @@ async function loadTab(tab) {
 /* ───────── действия ───────── */
 const actions = {
   async tab(el) {
+    if (el.dataset.key === 'catalog') S.section = null;
     S.tab = el.dataset.key; hap(); render(); window.scrollTo(0, 0);
     await loadTab(S.tab); if (S.pid == null) render();
   },
   open: (el) => openProject(+el.dataset.id),
   async dealsec(el) { S.dealSection = el.dataset.key; hap(); render(); await loadTab('deals'); if (S.tab === 'deals' && S.pid == null) render(); },
+  async dealrefresh(el) {
+    const sec = S.dealSection; el.disabled = true; el.textContent = 'Ищу, это пара минут…';
+    try {
+      const r = await api('/deals/refresh?section=' + sec, { method: 'POST' });
+      S.deals[sec] = r.items;
+      toast(r.running ? 'Ещё ищу, загляни через пару минут' : r.added ? `Добавлено новых: ${r.added}` : 'Нового пока нет');
+    } finally { if (S.tab === 'deals' && S.pid == null) render(); }
+  },
   async copycode(el) { try { await navigator.clipboard.writeText(el.dataset.code); toast('Код скопирован'); } catch (e) { toast(el.dataset.code); } },
   back: () => closeProject(),
+  section(el) { S.section = el.dataset.key; S.cat = 'all'; S.q = ''; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
+  home() { S.section = null; S.q = ''; S.cat = 'all'; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
+  sos: () => { hap(); sosSheet(); },
   flt(el) { S.flt[el.dataset.key] = !S.flt[el.dataset.key]; hap(); render(); },
   cat(el) { S.cat = el.dataset.key; hap(); render(); },
   sort(el) { S.sort = el.dataset.key; hap(); render(); },
@@ -797,8 +858,16 @@ const actions = {
   closesheet: () => closeSheet(),
   submit: () => submitProject(),
   link(el) {
-    if (el.dataset.hit && S.pid) api(`/projects/${S.pid}/hit`, { method: 'POST', body: { kind: 'click' } }).catch(() => {});
+    if (el.dataset.hit && S.pid) { // сначала короткое напоминание о безопасности, потом переход
+      return showSheet(`<h3>Перед переходом</h3><ul class="tips">${safetyTips(S.project).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+        <button class="btn main block" data-act="gogo" data-url="${esc(el.dataset.url)}">Перейти ${ic('out', 14)}</button>
+        <button class="btn block" data-act="closesheet">Отмена</button>`);
+    }
     openLink(el.dataset.url);
+  },
+  gogo(el) {
+    api(`/projects/${S.pid}/hit`, { method: 'POST', body: { kind: 'click' } }).catch(() => {});
+    closeSheet(); openLink(el.dataset.url);
   },
   proofsheet: () => proofSheet(),
   calc: () => calcSheet(),
@@ -827,7 +896,7 @@ const actions = {
   },
   share() {
     const link = `https://t.me/${S.me_bot}?start=r_${S.me.id}`;
-    openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Каталог проверенных проектов для заработка: голоса, отзывы, пруфы выплат')}`);
+    openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Проверь проект до того, как вложить деньги: голоса, отзывы, пруфы выплат')}`);
   },
   async copy() {
     const link = `https://t.me/${S.me_bot}?start=r_${S.me.id}`;
@@ -898,7 +967,7 @@ document.addEventListener('input', ev => {
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.id === 'ci') { ev.preventDefault(); actions.send().catch(e => toast(e.message)); }
 });
-if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); });
+if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); else if (S.section) actions.home(); });
 
 /* ───────── старт ───────── */
 const me0Quiz = () => !S.quiz;
