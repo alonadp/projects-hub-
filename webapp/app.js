@@ -16,7 +16,7 @@ const S = {
   tab: 'catalog', me: null, cats: [],
   section: null, cat: 'all', sort: 'trust', q: '', flt: {},
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
-  deals: {}, dealSection: 'vibe',
+  deals: {}, dealSection: 'ua',
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null,
 };
@@ -181,7 +181,7 @@ function filtered() {
 /* разделы на главном экране: c — цвет точки и цифры */
 const TILES = [
   { key: 'none', name: 'Без<br>вложений', c: '#f4f1ea', test: p => p.invest === 'none' },
-  { key: 'mine', name: 'Проверено<br>мной', c: '#f4f1ea', test: p => /вывел|выводил/i.test(p.checked || '') },
+  { key: 'mine', name: 'Проверено<br>мной', c: '#f4f1ea', test: p => /вывел|выводил|получаю сама/i.test(p.checked || '') },
   { key: 'tasks', name: 'Задания<br>и видео', c: '#f4f1ea', test: p => p.category === 'tasks' },
   { key: 'passive', name: 'Пассивный<br>доход', c: '#f4f1ea', test: p => p.category === 'sms' || p.category === 'traffic' },
   { key: 'games', name: 'Игры<br>и майнинг', c: '#f4f1ea', test: p => p.category === 'games' || p.category === 'mining' },
@@ -243,7 +243,7 @@ function listHtml() {
   if (!list.length) return '<div class="empty">Ничего не найдено.<br>Добавь проект — он появится после модерации.</div>';
   return `<div class="found">Найдено: ${list.length}</div>` + list.map(card).join('');
 }
-const DEAL_SECTIONS = [['vibe', '🤖 Вайбкодерам'], ['ua', '🇺🇦 Акции Украины']];
+const DEAL_SECTIONS = [['ua', '🇺🇦 Акции Украины']];
 function dealCard(d) {
   return `<section class="box deal">
     ${d.brand ? `<small class="muted">${esc(d.brand)}</small>` : ''}

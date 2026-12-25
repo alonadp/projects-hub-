@@ -895,9 +895,11 @@ async def cmd_import(m: Message):
     """/import — отправить стартовые проекты из канала на одобрение"""
     if not is_admin(m.from_user.id):
         return
-    new = await starter.run(m.from_user.id)
+    new, updated = await starter.run(m.from_user.id)
+    if updated:
+        await m.answer(f"Дополнила уже добавленные проекты: {updated} (минимальный вывод и что проверено).")
     if not new:
-        return await m.answer("Все проекты из набора уже есть. Очередь: /pending")
+        return await m.answer("Новых в наборе нет. Очередь на одобрение: /pending")
     await m.answer(f"Добавила на одобрение: {len(new)}. Проверь каждую карточку или нажми /approveall.")
     for pid in new:
         p = await db.q1("SELECT * FROM projects WHERE id=?", (pid,))
@@ -1126,7 +1128,7 @@ async def cb_deal(c: CallbackQuery):
 
 @router.message(Command("dealwatch"))
 async def cmd_dealwatch(m: Message, command: CommandObject):
-    """/dealwatch vibe|ua @канал … — брать халяву из этих каналов"""
+    """/dealwatch ua @канал … — брать халяву из этих каналов"""
     if not is_admin(m.from_user.id):
         return
     from . import tgindex, userbot
@@ -1134,7 +1136,7 @@ async def cmd_dealwatch(m: Message, command: CommandObject):
     if len(args) < 2 or args[0] not in deals.SECTIONS:
         rows = await db.q("SELECT username, section FROM deal_channels ORDER BY section, username")
         have = "\n".join(f"{deals.SECTIONS[r['section']]}: @{e(r['username'])}" for r in rows) or "пока ни одного"
-        return await m.answer("Формат: <code>/dealwatch vibe @канал1 @канал2</code> или <code>/dealwatch ua @канал</code>\n\nСейчас:\n" + have)
+        return await m.answer("Формат: <code>/dealwatch ua @канал1 @канал2</code>\n\nСейчас:\n" + have)
     if not userbot.CLIENT:
         return await m.answer("Нет входа Telethon, читать каналы нечем. Добавить вручную можно командой /deal")
     await m.answer("Читаю каналы, это займёт немного времени…")
@@ -1170,12 +1172,12 @@ async def cmd_deals(m: Message):
 
 @router.message(Command("deal"))
 async def cmd_deal(m: Message, command: CommandObject):
-    """/deal vibe|ua | что дают | https://ссылка | условия"""
+    """/deal ua | что дают | https://ссылка | условия"""
     if not is_admin(m.from_user.id):
         return
     parts = [x.strip() for x in (command.args or "").split("|")]
     if len(parts) < 2 or parts[0] not in deals.SECTIONS:
-        return await m.answer("Формат:\n<code>/deal ua | Скидка 20% на всё | https://сайт | условия</code>\nРазделы: vibe, ua")
+        return await m.answer("Формат:\n<code>/deal ua | Скидка 20% на всё | https://сайт | условия</code>")
     url = await deals.clean_url(parts[2]) if len(parts) > 2 else ""
     did = await deals.add(parts[0], parts[1], url=url, how=parts[3] if len(parts) > 3 else "", status="approved")
     await m.answer("✅ Опубликовано" if did else "Не добавила: слишком коротко или такое уже есть")

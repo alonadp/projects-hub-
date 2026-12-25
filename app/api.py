@@ -602,14 +602,14 @@ async def pay(body: PayIn, user=Depends(current_user)):
 
 # ───────────── халява ─────────────
 @router.get("/deals")
-async def deals_list(section: str = "vibe", user=Depends(current_user)):
+async def deals_list(section: str = "ua", user=Depends(current_user)):
     if section not in deals.SECTIONS:
         raise HTTPException(400, "Неизвестный раздел")
     return {"items": await deals.listing(section)}
 
 
 @router.post("/deals/refresh")
-async def deals_refresh(section: str = "vibe", user=Depends(current_user)):
+async def deals_refresh(section: str = "ua", user=Depends(current_user)):
     _admin(user)
     if section not in deals.SECTIONS:
         raise HTTPException(400, "Неизвестный раздел")

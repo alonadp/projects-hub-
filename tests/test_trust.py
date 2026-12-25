@@ -55,9 +55,13 @@ class Trust(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual({"hurry", "guarantee", "norisk", "easy", "deposit", "refs", "ref"}, keys)
 
     async def test_starter_keeps_owner_links(self):
-        added = await starter.run(1)
+        added, _ = await starter.run(1)
         self.assertEqual(len(added), len(starter.PROJECTS))
-        self.assertEqual(await starter.run(1), [])
+        self.assertEqual(await starter.run(1), ([], 0))
+        await db.run("UPDATE projects SET min_out='' WHERE name='SimCash'")
+        await db.run("UPDATE projects SET min_out='моё' WHERE name='GODL'")
+        self.assertEqual(await starter.run(1), ([], 1))  # пустое дополняем, введённое вручную не трогаем
+        self.assertEqual((await db.q1("SELECT min_out FROM projects WHERE name='GODL'"))["min_out"], "моё")
         self.assertEqual(await ingest.clean_refs(), [])  # свои реф-ссылки не считаются чужими
 
     async def test_slow_step_does_not_lose_the_check(self):
