@@ -180,22 +180,21 @@ function filtered() {
 }
 /* разделы на главном экране: c — цвет точки и цифры */
 const TILES = [
-  { key: 'none', name: 'Без<br>вложений', c: '#f4a9d4', test: p => p.invest === 'none' },
-  { key: 'mine', name: 'Проверено<br>мной', c: '#f6e04b', test: p => /вывел|выводил/i.test(p.checked || '') },
+  { key: 'none', name: 'Без<br>вложений', c: '#f4f1ea', test: p => p.invest === 'none' },
+  { key: 'mine', name: 'Проверено<br>мной', c: '#f4f1ea', test: p => /вывел|выводил/i.test(p.checked || '') },
   { key: 'tasks', name: 'Задания<br>и видео', c: '#f4f1ea', test: p => p.category === 'tasks' },
-  { key: 'passive', name: 'Пассивный<br>доход', c: '#ff7a2f', test: p => p.category === 'sms' || p.category === 'traffic' },
-  { key: 'games', name: 'Игры<br>и майнинг', c: '#6fb2ff', test: p => p.category === 'games' || p.category === 'mining' },
+  { key: 'passive', name: 'Пассивный<br>доход', c: '#f4f1ea', test: p => p.category === 'sms' || p.category === 'traffic' },
+  { key: 'games', name: 'Игры<br>и майнинг', c: '#f4f1ea', test: p => p.category === 'games' || p.category === 'mining' },
 ];
 function homeView() {
   const items = S.items || [];
   const tiles = TILES.map(t => ({ ...t, n: items.filter(t.test).length })).filter(t => t.n);
   return `
-  <header class="sticker"><span class="st1">ПРОВЕРЬ</span><h1>RADAR<span>APPS</span></h1><span class="st2">СТОП СКАМ</span></header>
-  <div class="motto"><b>Не трать время на мусор</b><span>Узнай, что известно о проекте, до того как вложить.</span></div>
+  <header class="sticker"><h1>RADARAPPS</h1><span>НЕ ТРАТЬ ВРЕМЯ НА МУСОР</span></header>
   <button class="chk" data-act="checksheet"><i class="radar"></i><span><b>Проверить проект по ссылке</b><small>Что известно и что о нём пишут</small></span></button>
   <div class="tiles">
     ${tiles.map(t => `<button class="tile" style="--c:${t.c}" data-act="section" data-key="${t.key}"><b>${t.name}</b><i>${t.n}</i></button>`).join('')}
-    <button class="tile" style="--c:#c9f26b" data-act="sos"><b>Попал<br>на скам?</b><i>SOS</i></button>
+    <button class="tile" style="--c:var(--bad)" data-act="sos"><b>Попал<br>на скам?</b><i>SOS</i></button>
   </div>
   <button class="btn block" data-act="section" data-key="all">Все проекты${S.items ? ' · ' + items.length : ''}</button>
   <button class="btn block addrow" data-act="addproject">${ic('plus', 14)} Добавить проект</button>
