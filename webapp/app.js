@@ -116,7 +116,9 @@ const dateStr = ts => new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'nu
 
 /* ───────── карточки ───────── */
 function dotHtml(p) { return `<i class="dot ${p.online === 1 ? 'on' : p.online === 0 ? 'off' : ''}"></i>`; }
-function trustRing(p, big) { return `<div class="score ${p.level} ${big ? 'big' : ''}">${p.trust}</div>`; }
+// без единого отзыва и внешних данных число ничего не значит; фишинг и жалобы показываем всегда
+function noData(p) { return !(p.up + p.down + p.paid + p.unpaid + p.scam + (p.proofs || 0)) && !p.ext && !p.flag && p.online !== 0; }
+function trustRing(p, big) { return `<div class="score ${noData(p) ? 'none' : p.level} ${big ? 'big' : ''}">${noData(p) ? '?' : p.trust}</div>`; }
 function card(p) {
   return `<article class="pcard" data-act="open" data-id="${p.id}">
     <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
@@ -200,7 +202,7 @@ function featHtml() {
     <div class="fscroll">${S.featured.map(p => `<article class="fcard" data-act="open" data-id="${p.id}">
       <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
       <div class="fb"><b>${esc(p.name)}${vbadge(p, 14)}</b><span>${esc(p.short_desc)}</span></div>
-      <div class="score ${p.level}">${p.trust}</div></article>`).join('')}</div>`;
+      ${trustRing(p)}</article>`).join('')}</div>`;
 }
 function listHtml() {
   if (!S.items) return '<div class="empty">Загрузка…</div>';
@@ -273,6 +275,16 @@ function projectShell() {
   return `${IN_TG ? '' : '<div class="backrow"><button class="btn" data-act="back">← Назад</button></div>'}
     <div id="pp"></div><div id="cm"></div>`;
 }
+function safetyTips(p) {
+  const t = ['Не вводи пароли, сид-фразу и коды из SMS или Telegram.'];
+  if (p.category === 'airdrop') t.push('Не подключай основной кошелёк: заведи отдельный, пустой.');
+  if (p.category === 'bots' || p.category === 'tgapps') t.push('Не привязывай к боту основную карту и кошелёк.');
+  if (p.category === 'sms') t.push('Узнай у оператора, сколько стоят SMS и звонки по твоему тарифу.');
+  if (p.category === 'traffic' || p.category === 'mining') t.push('Ставь программы только с официального сайта и помни: они используют твоё устройство и интернет.');
+  if (p.invest === 'small' || p.invest === 'required') t.push('Вкладывай только то, что не жалко потерять, и проверь вывод на малой сумме.');
+  t.push('Просят заплатить, чтобы вывести деньги? Не плати.');
+  return t;
+}
 function paintProject() {
   const p = S.project, el = $('#pp');
   if (!el) return;
@@ -293,9 +305,9 @@ function paintProject() {
         <button class="pill sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${ic(p.my_fav ? 'star' : 'staro', 20)}</button>
       </div>
     </section>
-    ${SIMPLE ? `<div class="box trustline"><span class="score ${p.level}">${p.trust}</span><div><b>Доверие из 100 · ${lvl}</b>
-      <small>${p.up + p.down + total + (p.proofs || 0) ? 'по отзывам людей и доступности сайта' : 'отзывов ещё нет, оценка предварительная'}</small></div></div>` : `<div class="stats">
-      <div><span class="sc ${p.level}">${p.trust}</span><small>Доверие · ${lvl}</small></div>
+    ${SIMPLE ? `<div class="box trustline">${trustRing(p)}<div><b>${noData(p) ? 'Мало данных' : `Доверие из 100 · ${lvl}`}</b>
+      <small>${noData(p) ? 'отзывов ещё нет, будь осторожен' : 'по отзывам, открытым данным и доступности'}</small></div></div>` : `<div class="stats">
+      <div><span class="sc ${noData(p) ? '' : p.level}">${noData(p) ? '?' : p.trust}</span><small>${noData(p) ? 'Мало данных' : `Доверие · ${lvl}`}</small></div>
       <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
       <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
     </div>`}
@@ -807,8 +819,16 @@ const actions = {
   closesheet: () => closeSheet(),
   submit: () => submitProject(),
   link(el) {
-    if (el.dataset.hit && S.pid) api(`/projects/${S.pid}/hit`, { method: 'POST', body: { kind: 'click' } }).catch(() => {});
+    if (el.dataset.hit && S.pid) { // сначала короткое напоминание о безопасности, потом переход
+      return showSheet(`<h3>Перед переходом</h3><ul class="tips">${safetyTips(S.project).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+        <button class="btn main block" data-act="gogo" data-url="${esc(el.dataset.url)}">Перейти ${ic('out', 14)}</button>
+        <button class="btn block" data-act="closesheet">Отмена</button>`);
+    }
     openLink(el.dataset.url);
+  },
+  gogo(el) {
+    api(`/projects/${S.pid}/hit`, { method: 'POST', body: { kind: 'click' } }).catch(() => {});
+    closeSheet(); openLink(el.dataset.url);
   },
   proofsheet: () => proofSheet(),
   calc: () => calcSheet(),
@@ -837,7 +857,7 @@ const actions = {
   },
   share() {
     const link = `https://t.me/${S.me_bot}?start=r_${S.me.id}`;
-    openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Каталог проверенных проектов для заработка: голоса, отзывы, пруфы выплат')}`);
+    openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Проверь проект до того, как вложить деньги: голоса, отзывы, пруфы выплат')}`);
   },
   async copy() {
     const link = `https://t.me/${S.me_bot}?start=r_${S.me.id}`;

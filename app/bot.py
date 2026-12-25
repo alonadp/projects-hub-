@@ -1,6 +1,7 @@
 import asyncio
 import html
 import logging
+import re
 import os
 import time
 
@@ -21,7 +22,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import check, config, db, deals, ingest, jobs, monitor, services, siteinfo, social, webintel
+from . import check, config, db, deals, ingest, lapsha, jobs, monitor, services, siteinfo, social, webintel
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -46,6 +47,7 @@ def app_url(pid: int | None = None) -> str:
 
 def start_kb(pid: int | None = None) -> InlineKeyboardMarkup:
     kb = open_kb(pid)
+    kb.inline_keyboard.append([InlineKeyboardButton(text="🆘 Попал на скам?", callback_data="sos")])
     kb.inline_keyboard.append([InlineKeyboardButton(text="🎁 Халява", callback_data="hal:menu")])
     return kb
 
@@ -150,15 +152,45 @@ async def cmd_start(m: Message, command: CommandObject):
         if inviter:
             await notify_users([inviter], f"🎉 По твоей ссылке пришёл новый участник. +{social.XP['ref']} XP.")
     await m.answer(
-        "📡 <b>RADARAPPS</b>\n<b>Не трать время на мусор.</b> Здесь проверенные проекты.\n\n"
-        "• паспорт проекта: вывод, вложения, что проверено\n"
-        "• рейтинг доверия: голоса, отзывы о выплатах и аптайм\n"
-        "• обсуждения и комментарии под каждым проектом\n"
-        "• добавь в избранное — и я напишу, если проект упадёт или вернётся\n"
-        "• отзывы с пруфами, уровни и бейджи\n\n"
-        "<i>Меньше поиска. Больше возможностей.</i>\n\nЖми кнопку ниже 👇",
+        "📡 <b>RADARAPPS</b>\n"
+        "Помогаю узнать о проекте до того, как ты вложишь деньги или время.\n\n"
+        "<b>Перешли мне рекламный пост</b>: покажу уловки в тексте и проверю ссылку.\n"
+        "Или просто пришли ссылку на сайт или бота.\n\n"
+        "<i>Реклама не меняет оценку и не скрывает жалобы.</i>",
         reply_markup=start_kb(pid),
     )
+
+
+# ───────────── помощь и разбор постов ─────────────
+SOS_TEXT = (
+    "🆘 <b>Попал на скам?</b>\n\n"
+    "<b>Просят доплатить за вывод</b> («налог», «комиссия», «верификация»)\n→ Не плати. После оплаты обычно просят ещё.\n\n"
+    "<b>Ввёл где-то сид-фразу кошелька</b>\n→ Сразу переведи всё на новый кошелёк. Старым больше не пользуйся.\n\n"
+    "<b>Подключил кошелёк или что-то подписал</b>\n→ Отзови разрешения (revoke) и переведи остаток на новый кошелёк.\n\n"
+    "<b>Оставил данные карты</b>\n→ Заблокируй карту в приложении банка и позвони в банк.\n\n"
+    "<b>Вводил код из Telegram</b>\n→ Настройки → Устройства → заверши чужие сеансы и включи двухэтапную проверку.\n\n"
+    "Потом сохрани скриншоты и напиши в киберполицию (cyberpolice.gov.ua). "
+    "<b>Не плати тем, кто обещает вернуть деньги.</b>"
+)
+SOS_RE = re.compile(r"(?:меня\s+)?(?:кинули|обманули|развели)|попал[а]?\s+на\s+скам|украли\s+(?:деньги|аккаунт|кошел)", re.I)
+
+
+@router.message(Command("sos"))
+async def cmd_sos(m: Message):
+    if m.chat.type == "private":
+        await m.answer(SOS_TEXT, disable_web_page_preview=True)
+
+
+@router.callback_query(F.data == "sos")
+async def cb_sos(c: CallbackQuery):
+    await c.answer()
+    await c.message.answer(SOS_TEXT, disable_web_page_preview=True)
+
+
+@router.message(F.text, lambda m: m.chat.type == "private" and not m.forward_origin and len(m.text) <= 80
+                and not ingest.extract_urls(m.text) and bool(SOS_RE.search(m.text)))
+async def on_sos_words(m: Message):
+    await m.answer(SOS_TEXT, disable_web_page_preview=True)
 
 
 @router.message(Command("pending"))
@@ -1242,8 +1274,15 @@ async def on_admin_post(m: Message):
     """Админ переслал пост или прислал текст: разбираем и присылаем карточку на проверку."""
     if (m.text or "").startswith("/"):
         return
-    if not is_admin(m.from_user.id):  # обычный человек: ссылка или пересланный пост → проверка на скам
+    text = m.text or m.caption or ""
+    post = bool(m.forward_origin) or len(text) > 120  # похоже на рекламный пост, а не на вопрос
+    if not is_admin(m.from_user.id):  # обычный человек: ссылка или пересланный пост → разбор и проверка на скам
         urls = msg_urls(m)
+        found = lapsha.analyze(text, urls)
+        if post or any(x["key"] != "ref" for x in found):
+            await m.answer(lapsha.report(found), disable_web_page_preview=True)
+            if not urls:
+                return
         if urls:
             return await do_check(m, urls[0])
         return await m.answer("Пришли ссылку на сайт или бота, или перешли пост с проектом. Я проверю на скам.", reply_markup=open_kb())
@@ -1261,6 +1300,8 @@ async def on_admin_post(m: Message):
             await db.run("UPDATE projects SET ref_orig='' WHERE id=?", (pid,))
             return await m.answer(f"✅ Добавлено. Твоя ссылка для <b>{e(key)}</b> подставлена, обновлено проектов: {n}.")
         return await m.answer("Жду одну ссылку для проекта (или /cancel).")
+    if post and (found := lapsha.analyze(text, msg_urls(m))):
+        await m.answer(lapsha.report(found), disable_web_page_preview=True)
     await bot.send_chat_action(m.chat.id, "typing")
     res = await ingest.ingest(m.text or m.caption or "", msg_urls(m), "переслано тобой")
     if res["status"] in ("created", "duplicate"):
@@ -1326,6 +1367,7 @@ async def run_bot() -> None:
     try:
         await bot.set_my_commands([BotCommand(command="start", description="Главное меню"),
                                    BotCommand(command="check", description="Проверить ссылку на скам"),
+                                   BotCommand(command="sos", description="Попал на скам: что делать"),
                                    BotCommand(command="halyava", description="Бонусы и акции")])
     except Exception:
         log.exception("bot commands")

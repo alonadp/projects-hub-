@@ -8,7 +8,7 @@ from unittest import mock
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["BOT_TOKEN"] = ""
 
-from app import check, db, ingest, risk, services  # noqa: E402
+from app import check, db, ingest, lapsha, risk, services  # noqa: E402
 
 
 class Trust(unittest.IsolatedAsyncioTestCase):
@@ -47,6 +47,16 @@ class Trust(unittest.IsolatedAsyncioTestCase):
         r = risk.compute(up=0, down=0, paid=3, unpaid=3, scam=0, proofs=3, uptime=None, online=1, verified=False,
                          url="https://site.example", domain_created=0, ssl_state=0)
         self.assertIn("3 из 6 отзывов о выплатах негативные", [x["t"] for x in r["reasons"]])
+
+    def test_post_tricks_are_found(self):
+        post = "Успей! Осталось 5 мест. Гарантированный доход $100 в день без риска. Пополни депозит от 10$ и приглашай друзей."
+        keys = {x["key"] for x in lapsha.analyze(post, ["https://t.me/bot?start=ref_1"])}
+        self.assertLessEqual({"hurry", "guarantee", "norisk", "easy", "deposit", "refs", "ref"}, keys)
+
+    def test_warnings_are_not_tricks(self):
+        for text in ("Мы не гарантируем доход. Никогда не вводи пароль и не отправляй сид-фразу никому.",
+                     "Проект без вложений, платить комиссию для вывода не нужно.", "Сегодня в канале обзор новостей."):
+            self.assertEqual(lapsha.analyze(text), [], text)
 
 
 if __name__ == "__main__":

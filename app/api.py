@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import html
 import json
 import os
@@ -520,9 +521,12 @@ async def add_proof(pid: int, body: ProofIn, user=Depends(current_user)):
     day = await db.q1("SELECT COUNT(*) n FROM proofs WHERE user_id=? AND created_at>?", (user["id"], int(time.time()) - 86400))
     if day["n"] >= 5:
         raise HTTPException(429, "Не больше 5 пруфов в сутки")
+    sha = hashlib.sha256(raw).hexdigest()
+    if await db.q1("SELECT 1 x FROM proofs WHERE sha=? AND status IN ('pending','approved')", (sha,)):
+        raise HTTPException(409, "Этот скриншот уже присылали. Нужен свой")
     os.makedirs(PROOF_DIR, exist_ok=True)
-    rid = await db.run("INSERT INTO proofs(project_id, user_id, file, note, created_at) VALUES(?,?,?,?,?)",
-                       (pid, user["id"], "tmp", body.note.strip(), int(time.time())))
+    rid = await db.run("INSERT INTO proofs(project_id, user_id, file, note, created_at, sha) VALUES(?,?,?,?,?,?)",
+                       (pid, user["id"], "tmp", body.note.strip(), int(time.time()), sha))
     fname = f"{rid}.{ext}"
     with open(os.path.join(PROOF_DIR, fname), "wb") as f:
         f.write(raw)

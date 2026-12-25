@@ -289,3 +289,4 @@ i{font-style:normal}
 .motto span{display:block;margin-top:4px;color:#9aa192;font-size:13.5px;line-height:1.35}
 .deal{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}.deal .dtitle{font-size:16px}
 .trustline{display:flex;align-items:center;gap:12px;margin-bottom:10px}.trustline small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
+.score.none{background:var(--s2);color:var(--mut)}.tips{margin:0 0 14px;padding-left:18px;line-height:1.5}.tips li{margin-bottom:8px}.sheet-box .btn.block+.btn.block{margin-top:8px}

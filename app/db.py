@@ -150,6 +150,7 @@ MIGRATIONS = {
                  ("site_ts", "INTEGER NOT NULL DEFAULT 0"), ("ext_info", "TEXT NOT NULL DEFAULT ''"),
                  ("ext_ts", "INTEGER NOT NULL DEFAULT 0"), ("scan_ts", "INTEGER NOT NULL DEFAULT 0"),
                  ("bl_info", "TEXT NOT NULL DEFAULT ''")],
+    "proofs": [("sha", "TEXT NOT NULL DEFAULT ''")],
 }
 
 _db: aiosqlite.Connection | None = None
