@@ -53,6 +53,11 @@ class Trust(unittest.IsolatedAsyncioTestCase):
         keys = {x["key"] for x in lapsha.analyze(post, ["https://t.me/bot?start=ref_1"])}
         self.assertLessEqual({"hurry", "guarantee", "norisk", "easy", "deposit", "refs", "ref"}, keys)
 
+    def test_more_post_tricks(self):
+        post = "Для вывода пригласите 5 друзей или купите VIP. Токен даст x100! Партнёр Binance. Подключи кошелек и забери дроп."
+        self.assertLessEqual({"lock_out", "moon", "partner", "wallet"}, {x["key"] for x in lapsha.analyze(post)})
+        self.assertEqual(lapsha.analyze("Аудитория вырастет. Размер экрана 1920x1080, версия 2.0. Не подключай кошелек незнакомым сайтам."), [])
+
     def test_warnings_are_not_tricks(self):
         for text in ("Мы не гарантируем доход. Никогда не вводи пароль и не отправляй сид-фразу никому.",
                      "Проект без вложений, платить комиссию для вывода не нужно.", "Сегодня в канале обзор новостей."):
