@@ -3,7 +3,7 @@ const tg = window.Telegram && window.Telegram.WebApp;
 const IN_TG = !!(tg && tg.initData);
 if (tg) {
   tg.ready(); tg.expand();
-  try { tg.setHeaderColor('#050505'); tg.setBackgroundColor('#050505'); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
+  try { tg.setHeaderColor('#08090d'); tg.setBackgroundColor('#08090d'); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
 }
 const params = new URLSearchParams(location.search);
 const DEV = params.get('dev');
@@ -14,7 +14,7 @@ const hap = () => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOcc
 
 const S = {
   tab: 'catalog', me: null, cats: [],
-  cat: 'all', sort: 'trust', q: '', flt: {},
+  section: null, cat: 'all', sort: 'trust', q: '', flt: {},
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
   deals: {}, dealSection: 'vibe',
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
@@ -167,7 +167,9 @@ const sorters = {
 };
 function filtered() {
   const q = S.q.trim().toLowerCase();
+  const tile = TILES.find(t => t.key === S.section);
   return (S.items || [])
+    .filter(p => !tile || tile.test(p))
     .filter(p => S.cat === 'all' || p.category === S.cat)
     .filter(p => !S.flt.none || p.invest === 'none')
     .filter(p => !S.flt.ua || p.geo === 'ua' || p.geo === 'world')
@@ -176,25 +178,56 @@ function filtered() {
     .filter(p => !q || p.name.toLowerCase().includes(q) || p.short_desc.toLowerCase().includes(q))
     .sort(sorters[S.sort]);
 }
-function catalogView() {
+/* разделы на главном экране: c — цвет точки и цифры */
+const TILES = [
+  { key: 'none', name: 'Без<br>вложений', c: '#f4a9d4', test: p => p.invest === 'none' },
+  { key: 'mine', name: 'Проверено<br>мной', c: '#f6e04b', test: p => /вывел|выводил/i.test(p.checked || '') },
+  { key: 'tasks', name: 'Задания<br>и видео', c: '#f4f1ea', test: p => p.category === 'tasks' },
+  { key: 'passive', name: 'Пассивный<br>доход', c: '#ff7a2f', test: p => p.category === 'sms' || p.category === 'traffic' },
+  { key: 'games', name: 'Игры<br>и майнинг', c: '#6fb2ff', test: p => p.category === 'games' || p.category === 'mining' },
+];
+function homeView() {
+  const items = S.items || [];
+  const tiles = TILES.map(t => ({ ...t, n: items.filter(t.test).length })).filter(t => t.n);
   return `
-  <header class="top"><h1>Radarapps</h1><button class="add" data-act="addproject">${ic('plus', 14)} Добавить</button></header>
-  <div class="motto"><b>Не трать время на мусор.</b><span>Узнай, что известно о проекте, до того как вложить.</span></div>
-  <button class="chk" data-act="checksheet">${ic('shield', 26)}<span><b>АНАЛИЗ ПРОЕКТА</b><small>Вставь ссылку на сайт или бота: что это, платит ли, что о ней пишут</small></span></button>
+  <header class="sticker"><span class="st1">ПРОВЕРЬ</span><h1>RADAR<span>APPS</span></h1><span class="st2">СТОП СКАМ</span></header>
+  <div class="motto"><b>Не трать время на мусор</b><span>Узнай, что известно о проекте, до того как вложить.</span></div>
+  <button class="chk" data-act="checksheet"><i class="radar"></i><span><b>Проверить проект по ссылке</b><small>Что известно и что о нём пишут</small></span></button>
+  <div class="tiles">
+    ${tiles.map(t => `<button class="tile" style="--c:${t.c}" data-act="section" data-key="${t.key}"><b>${t.name}</b><i>${t.n}</i></button>`).join('')}
+    <button class="tile" style="--c:#c9f26b" data-act="sos"><b>Попал<br>на скам?</b><i>SOS</i></button>
+  </div>
+  <button class="btn block" data-act="section" data-key="all">Все проекты${S.items ? ' · ' + items.length : ''}</button>
+  <button class="btn block addrow" data-act="addproject">${ic('plus', 14)} Добавить проект</button>
+  <div id="match">${matchHtml()}</div>
+  <div id="feat">${featHtml()}</div>`;
+}
+function sosSheet() {
+  showSheet(`<h3>Попал на скам?</h3><ul class="tips">
+    <li><b>Просят доплатить за вывод</b> («налог», «комиссия», «верификация»): не плати. После оплаты обычно просят ещё.</li>
+    <li><b>Ввёл где-то сид-фразу кошелька:</b> сразу переведи всё на новый кошелёк. Старым больше не пользуйся.</li>
+    <li><b>Подключил кошелёк или что-то подписал:</b> отзови разрешения (revoke) и переведи остаток на новый кошелёк.</li>
+    <li><b>Оставил данные карты:</b> заблокируй карту в приложении банка и позвони в банк.</li>
+    <li><b>Вводил код из Telegram:</b> Настройки → Устройства → заверши чужие сеансы и включи двухэтапную проверку.</li>
+    </ul><p class="muted">Потом сохрани скриншоты и напиши в киберполицию (cyberpolice.gov.ua). Не плати тем, кто обещает вернуть деньги.</p>`);
+}
+function catalogView() {
+  if (!S.section) return homeView();
+  const tile = TILES.find(t => t.key === S.section);
+  return `
+  <header class="top"><h1>${tile ? tile.name.replace('<br>', ' ') : 'Все проекты'}</h1><button class="add" data-act="home">← Разделы</button></header>
   <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект" value="${esc(S.q)}" autocomplete="off"></label>
-  <div class="chips">
+  ${tile ? '' : `<div class="chips">
     <button class="chip ${S.cat === 'all' ? 'on' : ''}" data-act="cat" data-key="all">Все</button>
     ${S.cats.map(c => `<button class="chip ${S.cat === c.key ? 'on' : ''}" data-act="cat" data-key="${c.key}">${ic(c.key, 15)} ${esc(c.name)}</button>`).join('')}
-  </div>
+  </div>`}
   <div class="chips">
     ${[['none', 'Без вложений'], ['paid', 'Есть выплаты'], ['fast', 'Быстрый вывод'], ['ua', '🇺🇦 Доступно в Украине']].map(([k, n]) => `<button class="chip ${S.flt[k] ? 'on' : ''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
   </div>
   <div class="sorts">
     ${SORTS.map(([k, n]) => `<button class="${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
   </div>
-  <div id="match">${matchHtml()}</div>
-  <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>`;
 }
 function featHtml() {
@@ -744,7 +777,7 @@ function profileView() {
 }
 
 /* ───────── роутинг и рендер ───────── */
-function syncBack() { if (tg) { (S.pid != null || !$('#sheet').hidden) ? tg.BackButton.show() : tg.BackButton.hide(); } }
+function syncBack() { if (tg) { (S.pid != null || !$('#sheet').hidden || (S.tab === 'catalog' && S.section && !S.quiz)) ? tg.BackButton.show() : tg.BackButton.hide(); } }
 function render() {
   const inProject = S.pid != null;
   if (S.quiz && !inProject) { $('#tabs').hidden = true; $('#composer').hidden = true; $('#view').innerHTML = quizView(); return; }
@@ -772,6 +805,7 @@ async function loadTab(tab) {
 /* ───────── действия ───────── */
 const actions = {
   async tab(el) {
+    if (el.dataset.key === 'catalog') S.section = null;
     S.tab = el.dataset.key; hap(); render(); window.scrollTo(0, 0);
     await loadTab(S.tab); if (S.pid == null) render();
   },
@@ -787,6 +821,9 @@ const actions = {
   },
   async copycode(el) { try { await navigator.clipboard.writeText(el.dataset.code); toast('Код скопирован'); } catch (e) { toast(el.dataset.code); } },
   back: () => closeProject(),
+  section(el) { S.section = el.dataset.key; S.cat = 'all'; S.q = ''; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
+  home() { S.section = null; S.q = ''; S.cat = 'all'; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
+  sos: () => { hap(); sosSheet(); },
   flt(el) { S.flt[el.dataset.key] = !S.flt[el.dataset.key]; hap(); render(); },
   cat(el) { S.cat = el.dataset.key; hap(); render(); },
   sort(el) { S.sort = el.dataset.key; hap(); render(); },
@@ -930,7 +967,7 @@ document.addEventListener('input', ev => {
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.id === 'ci') { ev.preventDefault(); actions.send().catch(e => toast(e.message)); }
 });
-if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); });
+if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); else if (S.section) actions.home(); });
 
 /* ───────── старт ───────── */
 const me0Quiz = () => !S.quiz;
