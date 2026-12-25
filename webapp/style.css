@@ -332,3 +332,20 @@ i{font-style:normal}
 .chk{background:var(--accent);color:var(--on-accent)}.chk small{color:var(--on-accent);opacity:.75}
 .radar{background:conic-gradient(#0a0a0a 0 70deg,rgba(0,0,0,.2) 70deg)}.radar:after{background:radial-gradient(circle,#0a0a0a 0 4px,var(--accent) 5px)}
 .sticker{margin-bottom:12px}
+
+/* ── эффекты радара ── */
+.radar{animation:spin360 3.2s linear infinite}
+@keyframes spin360{to{transform:rotate(360deg)}}
+.tiles.in .tile{animation:rise .38s ease-out both}
+.tiles.in .tile:nth-child(2){animation-delay:.05s}.tiles.in .tile:nth-child(3){animation-delay:.1s}.tiles.in .tile:nth-child(4){animation-delay:.15s}.tiles.in .tile:nth-child(5){animation-delay:.2s}.tiles.in .tile:nth-child(6){animation-delay:.25s}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+.tile,.chk{transition:transform .12s}.tile:active,.chk:active{transform:scale(.96)}
+.scope{position:relative;width:150px;height:150px;margin:8px auto 14px;border-radius:50%;overflow:hidden;
+  background:repeating-radial-gradient(circle,transparent 0 24px,rgba(245,211,44,.22) 24px 25px),#0d0f14;box-shadow:inset 0 0 0 1px rgba(245,211,44,.4)}
+.scope i{position:absolute;inset:0;border-radius:50%;background:conic-gradient(transparent 0 270deg,rgba(245,211,44,.55) 360deg);animation:spin360 2s linear infinite}
+.scope b{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--accent);opacity:0;animation:blip 2s ease-out infinite}
+.scope b:nth-of-type(1){left:100px;top:40px;animation-delay:.3s}.scope b:nth-of-type(2){left:46px;top:104px;animation-delay:1.25s}.scope b:nth-of-type(3){left:38px;top:42px;animation-delay:1.7s}
+@keyframes blip{0%{opacity:1;box-shadow:0 0 0 0 rgba(245,211,44,.7)}70%{opacity:.25;box-shadow:0 0 0 12px rgba(245,211,44,0)}100%{opacity:0}}
+.scanwait{text-align:center}
+.extchecks{margin:12px 0}.extchecks b{display:block;margin-bottom:8px}.extchecks .btn{background:var(--s2);margin-top:6px}
+@media (prefers-reduced-motion:reduce){.radar,.scope i,.scope b,.tiles.in .tile{animation:none}}

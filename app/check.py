@@ -213,6 +213,10 @@ def to_text(r: dict) -> str:
             lines.append(f"• {mark}<a href=\"{e(link, quote=True)}\">{e(s['title'])}</a>")
     else:
         lines.append("\nОтзывы в сети найти не удалось, поисковик не ответил.")
+    host = (urlsplit(r.get("url") or "").hostname or "").removeprefix("www.")
+    if host and host not in ("t.me", "telegram.me"):
+        lines.append(f'\n<b>Проверить ещё:</b> <a href="https://www.scamadviser.com/check-website/{e(host)}">ScamAdviser</a> · '
+                     f'<a href="https://www.trustpilot.com/review/{e(host)}">Trustpilot</a> · <a href="https://www.virustotal.com/gui/domain/{e(host)}">VirusTotal</a>')
     if r.get("catalog_id"):
         lines.append("\nПроект есть в каталоге: там голоса и отзывы людей.")
     lines.append("\n<i>Автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</i>")
