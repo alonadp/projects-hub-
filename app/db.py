@@ -149,7 +149,8 @@ MIGRATIONS = {
                  ("intel_ts", "INTEGER NOT NULL DEFAULT 0"), ("site_info", "TEXT NOT NULL DEFAULT ''"),
                  ("site_ts", "INTEGER NOT NULL DEFAULT 0"), ("ext_info", "TEXT NOT NULL DEFAULT ''"),
                  ("ext_ts", "INTEGER NOT NULL DEFAULT 0"), ("scan_ts", "INTEGER NOT NULL DEFAULT 0"),
-                 ("bl_info", "TEXT NOT NULL DEFAULT ''")],
+                 ("bl_info", "TEXT NOT NULL DEFAULT ''"),
+                 ("geo", "TEXT NOT NULL DEFAULT ''")],          # '' не проверено | ua | world (Украина и другие)
     "proofs": [("sha", "TEXT NOT NULL DEFAULT ''")],
 }
 

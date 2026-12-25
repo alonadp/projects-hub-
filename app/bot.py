@@ -22,7 +22,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import check, config, db, deals, ingest, lapsha, jobs, monitor, services, siteinfo, social, webintel
+from . import check, config, db, deals, ingest, lapsha, jobs, monitor, services, siteinfo, starter, social, webintel
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -890,6 +890,21 @@ async def cmd_ref(m: Message, command: CommandObject):
     await m.answer(f"✅ Реф-ссылка для <b>{e(key)}</b> сохранена. Обновлено проектов в базе: {n}.", disable_web_page_preview=True)
 
 
+@router.message(Command("import"))
+async def cmd_import(m: Message):
+    """/import — отправить стартовые проекты из канала на одобрение"""
+    if not is_admin(m.from_user.id):
+        return
+    new = await starter.run(m.from_user.id)
+    if not new:
+        return await m.answer("Все проекты из набора уже есть. Очередь: /pending")
+    await m.answer(f"Добавила на одобрение: {len(new)}. Проверь каждую карточку или нажми /approveall.")
+    for pid in new:
+        p = await db.q1("SELECT * FROM projects WHERE id=?", (pid,))
+        await m.answer(moderation_card(p, None), reply_markup=moderation_kb(pid), disable_web_page_preview=True)
+        await asyncio.sleep(0.05)
+
+
 @router.message(Command("cleanrefs"))
 async def cmd_cleanrefs(m: Message, command: CommandObject):
     """/cleanrefs — показать чужие реф-коды в старых проектах; /cleanrefs go — убрать"""
@@ -948,6 +963,7 @@ async def cmd_admin(m: Message):
         "<b>Как добавлять проекты</b>\nПерешли мне пост или пришли текст со ссылкой, всё остальное сделаю сам.\n\n"
         "/ref ссылка — твоя реф-ссылка для сайта\n/refs — список реф-ссылок\n/unref сайт — удалить\n"
         "/check ссылка — проверка на скам · /pending — очередь\n/approveall — опубликовать всё из очереди\n/dash — сводка · /stats · /sales\n/analyze id — прочитать сайт проекта ИИ · /web id — отзывы из сети · /backup — бэкап базы · /digest — Топ-5 (/digest send — в канал)\n"
+        "/import — стартовые проекты из канала\n"
         "/cleanrefs — чужие реф-коды в старых проектах\n"
         "Халява: /dealwatch — каналы · /deals — обновить · /deal — добавить вручную\n"
         "/feature id дней · /verify id · /pro user_id дней · /owner id user_id · /add · /ban")
@@ -1204,7 +1220,8 @@ def _remember(uid: int, pid: int, mgid: str | None) -> None:
             fut.set_result(pid)
 
 
-FACT_FIELDS = {"вывод": "min_out", "вложения": "invest", "сложность": "difficulty", "скорость": "pay_speed", "чек": "checked"}
+FACT_FIELDS = {"вывод": "min_out", "вложения": "invest", "сложность": "difficulty", "скорость": "pay_speed", "чек": "checked", "страна": "geo"}
+GEO_MAP = {"украина": "ua", "мир": "world", "все": "world", "нет": ""}
 INVEST_MAP = {"нет": "none", "без": "none", "немного": "small", "мало": "small", "нужны": "required", "да": "required"}
 DIFF_MAP = {"низкая": "low", "легко": "low", "средняя": "mid", "высокая": "high", "сложно": "high"}
 
@@ -1216,7 +1233,7 @@ async def cmd_fact(m: Message, command: CommandObject):
         return
     a = (command.args or "").split(None, 2)
     help_ = ("Формат: <code>/fact 12 вывод $0.10</code>\n<code>/fact 12 вложения нет</code> (нет / немного / нужны)\n<code>/fact 12 сложность низкая</code> (низкая / средняя / высокая)\n"
-             "<code>/fact 12 скорость мгновенно</code>\n<code>/fact 12 чек Регистрация работает</code>: строка в «Что проверено» (добавляется)\n"
+             "<code>/fact 12 страна украина</code> (украина / мир / нет)\n<code>/fact 12 скорость мгновенно</code>\n<code>/fact 12 чек Регистрация работает</code>: строка в «Что проверено» (добавляется)\n"
              "<code>/fact 12 чек очистить</code> · <code>/fact 12</code>: показать паспорт")
     if not a or not a[0].isdigit():
         return await m.answer(help_)
@@ -1235,6 +1252,8 @@ async def cmd_fact(m: Message, command: CommandObject):
         val = INVEST_MAP.get(val.lower())
     elif field == "difficulty":
         val = DIFF_MAP.get(val.lower())
+    elif field == "geo":
+        val = GEO_MAP.get(val.lower())
     elif field == "checked":
         if val.lower() in ("очистить", "clear"):
             val = ""

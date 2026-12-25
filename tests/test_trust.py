@@ -8,7 +8,7 @@ from unittest import mock
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["BOT_TOKEN"] = ""
 
-from app import check, db, ingest, lapsha, risk, services  # noqa: E402
+from app import check, db, ingest, lapsha, risk, services, starter  # noqa: E402
 
 
 class Trust(unittest.IsolatedAsyncioTestCase):
@@ -52,6 +52,12 @@ class Trust(unittest.IsolatedAsyncioTestCase):
         post = "Успей! Осталось 5 мест. Гарантированный доход $100 в день без риска. Пополни депозит от 10$ и приглашай друзей."
         keys = {x["key"] for x in lapsha.analyze(post, ["https://t.me/bot?start=ref_1"])}
         self.assertLessEqual({"hurry", "guarantee", "norisk", "easy", "deposit", "refs", "ref"}, keys)
+
+    async def test_starter_keeps_owner_links(self):
+        added = await starter.run(1)
+        self.assertEqual(len(added), len(starter.PROJECTS))
+        self.assertEqual(await starter.run(1), [])
+        self.assertEqual(await ingest.clean_refs(), [])  # свои реф-ссылки не считаются чужими
 
     def test_more_post_tricks(self):
         post = "Для вывода пригласите 5 друзей или купите VIP. Токен даст x100! Партнёр Binance. Подключи кошелек и забери дроп."

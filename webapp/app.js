@@ -170,6 +170,7 @@ function filtered() {
   return (S.items || [])
     .filter(p => S.cat === 'all' || p.category === S.cat)
     .filter(p => !S.flt.none || p.invest === 'none')
+    .filter(p => !S.flt.ua || p.geo === 'ua' || p.geo === 'world')
     .filter(p => !S.flt.paid || p.proofs > 0 || p.paid > 0)
     .filter(p => !S.flt.fast || /быстр|мгнов|instant|минут/i.test(p.pay_speed || ''))
     .filter(p => !q || p.name.toLowerCase().includes(q) || p.short_desc.toLowerCase().includes(q))
@@ -178,7 +179,7 @@ function filtered() {
 function catalogView() {
   return `
   <header class="top"><h1>Radarapps</h1><button class="add" data-act="addproject">${ic('plus', 14)} Добавить</button></header>
-  <div class="motto"><b>Не трать время на мусор.</b><span>Здесь проверенные проекты. Меньше поиска, больше возможностей.</span></div>
+  <div class="motto"><b>Не трать время на мусор.</b><span>Узнай, что известно о проекте, до того как вложить.</span></div>
   <button class="chk" data-act="checksheet">${ic('shield', 26)}<span><b>АНАЛИЗ ПРОЕКТА</b><small>Вставь ссылку на сайт или бота: что это, платит ли, что о ней пишут</small></span></button>
   <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект" value="${esc(S.q)}" autocomplete="off"></label>
@@ -187,7 +188,7 @@ function catalogView() {
     ${S.cats.map(c => `<button class="chip ${S.cat === c.key ? 'on' : ''}" data-act="cat" data-key="${c.key}">${ic(c.key, 15)} ${esc(c.name)}</button>`).join('')}
   </div>
   <div class="chips">
-    ${[['none', 'Без вложений'], ['paid', 'Есть выплаты'], ['fast', 'Быстрый вывод']].map(([k, n]) => `<button class="chip ${S.flt[k] ? 'on' : ''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
+    ${[['none', 'Без вложений'], ['paid', 'Есть выплаты'], ['fast', 'Быстрый вывод'], ['ua', '🇺🇦 Доступно в Украине']].map(([k, n]) => `<button class="chip ${S.flt[k] ? 'on' : ''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
   </div>
   <div class="sorts">
     ${SORTS.map(([k, n]) => `<button class="${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
@@ -333,12 +334,13 @@ function paintProject() {
 }
 let SIMPLE = true;
 const INV = { none: 'Не требуются', small: 'Небольшие', required: 'Нужны' };
+const GEO = { ua: '🇺🇦 Только Украина', world: '🌍 Украина и другие' };
 const DIFF = { low: 'Низкая', mid: 'Средняя', high: 'Высокая' };
 function passportHtml(p) {
   const NA = 'Не указано';
   const pays = Math.max(p.proofs || 0, p.paid || 0); // принятый пруф сам ставит «платит»: это один человек
   const t = [['Минимальный вывод', p.min_out || NA], ['Вложения', INV[p.invest] || NA],
-    ['Проверка выплат', pays ? `Есть подтверждения: ${pays}` : 'Пока нет подтверждений'], ['Сложность', DIFF[p.difficulty] || NA]];
+    ['Проверка выплат', pays ? `Есть подтверждения: ${pays}` : 'Пока нет подтверждений'], ['Сложность', DIFF[p.difficulty] || NA], ['Страны', GEO[p.geo] || '❔ Не проверено']];
   if (p.pay_speed) t.splice(2, 0, ['Скорость выплат', p.pay_speed]);
   const auto = [];
   if (p.online === 1) auto.push('Проект открывается и отвечает');
