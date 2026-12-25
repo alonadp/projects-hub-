@@ -268,7 +268,10 @@ async def free_web_report(name: str, url: str) -> dict | None:
     host = _host(url)
     results: list[dict] = []
     seen = set()
+    stop_at = time.monotonic() + 30  # дальше не ищем: разбираем то, что уже нашли
     for q in queries(name, host):
+        if time.monotonic() > stop_at:
+            break
         for r in await _search(q):
             u = r.get("href") or ""
             if u and u not in seen:
@@ -278,7 +281,10 @@ async def free_web_report(name: str, url: str) -> dict | None:
     if not results:
         return {"verdict": "no_data", "summary": "Поисковик с сервера не ответил, отзывы в сети проверить не удалось.", "scam_reports": 0,
                 "positive_reports": 0, "sources": [], "checked": 0, "found": 0, "search_failed": True, "mode": "free"}
-    await _enrich_pages(results, name, host)
+    try:
+        await asyncio.wait_for(_enrich_pages(results, name, host), 15)
+    except asyncio.TimeoutError:
+        pass  # что успели дочитать, уже лежит в results
     out = classify_results(results, name, host)
     out["found"] = len(results)
     return out
@@ -406,11 +412,18 @@ def _aliases(name: str, host: str, extra: list[str] | None = None) -> tuple[list
 TOPICS = ("вывод", "не платит", "скам", "выплата", "отзывы", "withdraw")
 
 
+_public_search_off = False  # поиск по всем публичным постам требует Telegram Premium; без него не пробуем
+
+
 async def _public_posts(client, q: str) -> list[tuple]:
     """Поиск по публичным постам всего Telegram (messages из channels.searchPosts).
     Бесплатных запросов в день мало; платные (за Stars) не используем. Возвращает (текст, ссылки, @канал, id, id канала)."""
     from telethon.tl.functions.channels import CheckSearchPostsFloodRequest, SearchPostsRequest
     from telethon.tl.types import InputPeerEmpty
+    from telethon.errors import PremiumAccountRequiredError
+    global _public_search_off
+    if _public_search_off:
+        return []
     fl = await client(CheckSearchPostsFloodRequest(query=q))
     stars = 0
     if not (getattr(fl, "query_is_free", False) or getattr(fl, "remains", 0) > 0):
@@ -422,8 +435,13 @@ async def _public_posts(client, q: str) -> list[tuple]:
     from telethon.tl.types import InputPeerChannel
     out, offset = [], (0, InputPeerEmpty(), 0)
     for page in range(2):  # до 200 постов на запрос, больше не берём: бесплатный лимит маленький
-        res = await client(SearchPostsRequest(offset_rate=offset[0], offset_peer=offset[1], offset_id=offset[2], limit=100, query=q,
-                                              **({"allow_paid_stars": stars} if stars else {})))
+        try:
+            res = await client(SearchPostsRequest(offset_rate=offset[0], offset_peer=offset[1], offset_id=offset[2], limit=100, query=q,
+                                                  **({"allow_paid_stars": stars} if stars else {})))
+        except PremiumAccountRequiredError:
+            _public_search_off = True
+            log.info("searchPosts: нужен Telegram Premium, этот поиск отключён")
+            return out
         chats = {c.id: c for c in getattr(res, "chats", [])}
         msgs = list(getattr(res, "messages", []))
         for m in msgs:
@@ -496,8 +514,11 @@ async def tg_posts(name: str, host: str, extra: list[str] | None = None) -> dict
     if client:
         mention_q = [q for q in needles if re.search(r"[./@]", q)][:2] or needles[:1]
         topic_q = [f"{w} {tp}" for w in words[:1] for tp in TOPICS]
+        stop_at = time.monotonic() + 25  # укладываемся в предел проверки и не теряем уже найденное
         try:
             for qi, q in enumerate((mention_q + topic_q)[:9]):
+                if time.monotonic() > stop_at:
+                    break
                 # 1) поиск по публичным постам всего Telegram (бесплатных запросов в день мало)
                 try:
                     for t_, l_, u_, i_, c_, d_ in (await _public_posts(client, q) if qi < 4 else []):

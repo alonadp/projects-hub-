@@ -180,22 +180,21 @@ function filtered() {
 }
 /* разделы на главном экране: c — цвет точки и цифры */
 const TILES = [
-  { key: 'none', name: 'Без<br>вложений', c: '#f4a9d4', test: p => p.invest === 'none' },
-  { key: 'mine', name: 'Проверено<br>мной', c: '#f6e04b', test: p => /вывел|выводил/i.test(p.checked || '') },
+  { key: 'none', name: 'Без<br>вложений', c: '#f4f1ea', test: p => p.invest === 'none' },
+  { key: 'mine', name: 'Проверено<br>мной', c: '#f4f1ea', test: p => /вывел|выводил/i.test(p.checked || '') },
   { key: 'tasks', name: 'Задания<br>и видео', c: '#f4f1ea', test: p => p.category === 'tasks' },
-  { key: 'passive', name: 'Пассивный<br>доход', c: '#ff7a2f', test: p => p.category === 'sms' || p.category === 'traffic' },
-  { key: 'games', name: 'Игры<br>и майнинг', c: '#6fb2ff', test: p => p.category === 'games' || p.category === 'mining' },
+  { key: 'passive', name: 'Пассивный<br>доход', c: '#f4f1ea', test: p => p.category === 'sms' || p.category === 'traffic' },
+  { key: 'games', name: 'Игры<br>и майнинг', c: '#f4f1ea', test: p => p.category === 'games' || p.category === 'mining' },
 ];
 function homeView() {
   const items = S.items || [];
   const tiles = TILES.map(t => ({ ...t, n: items.filter(t.test).length })).filter(t => t.n);
   return `
-  <header class="sticker"><span class="st1">ПРОВЕРЬ</span><h1>RADAR<span>APPS</span></h1><span class="st2">СТОП СКАМ</span></header>
-  <div class="motto"><b>Не трать время на мусор</b><span>Узнай, что известно о проекте, до того как вложить.</span></div>
+  <header class="sticker"><h1>RADARAPPS</h1><span>НЕ ТРАТЬ ВРЕМЯ НА МУСОР</span></header>
   <button class="chk" data-act="checksheet"><i class="radar"></i><span><b>Проверить проект по ссылке</b><small>Что известно и что о нём пишут</small></span></button>
-  <div class="tiles">
+  <div class="tiles ${S.homeShown ? '' : 'in'}">
     ${tiles.map(t => `<button class="tile" style="--c:${t.c}" data-act="section" data-key="${t.key}"><b>${t.name}</b><i>${t.n}</i></button>`).join('')}
-    <button class="tile" style="--c:#c9f26b" data-act="sos"><b>Попал<br>на скам?</b><i>SOS</i></button>
+    <button class="tile" style="--c:var(--bad)" data-act="sos"><b>Попал<br>на скам?</b><i>SOS</i></button>
   </div>
   <button class="btn block" data-act="section" data-key="all">Все проекты${S.items ? ' · ' + items.length : ''}</button>
   <button class="btn block addrow" data-act="addproject">${ic('plus', 14)} Добавить проект</button>
@@ -454,6 +453,7 @@ function scanResultHtml(p, meta) {
   return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
     <p><b>${esc(verdict)}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${tgBlock(p)}${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
     ${p.site && p.status_text ? siteHtml(p) : ''}${p.catalog_id ? `<button class="btn block" style="margin-top:10px" data-act="open" data-id="${p.catalog_id}">Открыть в каталоге: голоса и отзывы людей</button>` : ''}
+    ${extChecks(p)}
     <div class="hint">${when} Это автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</div>
     <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;
 }
@@ -465,18 +465,41 @@ function checkSheet(prefill) {
     <div class="hint" style="margin-top:8px">Результат автоматический, это подсказка, а не гарантия. Каждая проверка ищет заново и тратит одну попытку. Если случилась ошибка, попытка не списывается.</div>`);
   setTimeout(() => { const i = $('#chk_url'); if (i && !prefill) i.focus(); }, 150);
 }
+/* ожидание: радар и подсказки, что обычно проверяется (это не настоящий ход проверки) */
+const SCAN_STEPS = ['Смотрю домен', 'Читаю сайт', 'Сверяю с базами фишинга', 'Ищу отзывы', 'Почти готово, ещё немного'];
+function scanWait(title) {
+  showSheet(`<h3>${title}</h3><div class="scanwait"><div class="scope"><i></i><b></b><b></b><b></b></div><p class="muted" id="scanstep">${SCAN_STEPS[0]}…</p><div class="hint">Это может занять до двух минут, не закрывай окно.</div></div>`);
+  let n = 0;
+  const el = $('#scanstep'), t = setInterval(() => {
+    if (!el.isConnected) return clearInterval(t);
+    n = Math.min(n + 1, SCAN_STEPS.length - 1); el.textContent = SCAN_STEPS[n] + '…';
+  }, 7000);
+}
+/* открытые сервисы проверки: ведём на страницу именно этого сайта */
+function extChecks(p) {
+  let host = '';
+  try { host = new URL(p.url).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+  if (!host || host === 't.me' || host === 'telegram.me') return '';
+  const h = encodeURIComponent(host);
+  const links = [['ScamAdviser', `https://www.scamadviser.com/check-website/${h}`], ['Trustpilot: отзывы', `https://www.trustpilot.com/review/${h}`], ['VirusTotal', `https://www.virustotal.com/gui/domain/${h}`]];
+  return `<div class="box extchecks"><b>Проверить ещё на других сайтах</b>${links.map(([n, u]) => `<button class="btn block" data-act="link" data-url="${u}">${n} ${ic('out', 13)}</button>`).join('')}
+    <div class="hint">Это чужие сервисы, их оценки мы не контролируем. Если сайта нет в базах, это ещё не значит, что он честный.</div></div>`;
+}
 async function runCheck() {
   const url = ($('#chk_url') || {}).value;
   if (!url || url.trim().length < 3) throw new Error('Вставь ссылку');
-  showSheet(`<h3>Анализ проекта</h3><div class="scanwait"><i class="spin"></i><p class="muted">Разбираю проект: домен, сайт, упоминания в интернете. Это может занять до минуты.</p></div>`);
+  scanWait('Анализ проекта');
   try {
     const r = await api('/check', { method: 'POST', body: { url: url.trim() } });
     const box = $('.sheet-box'); if (!box) return;
     box.innerHTML = `<h3>${esc(r.key)}</h3>${scanResultHtml(r, { cached: r.cached })}`;
-  } catch (e) { checkSheet(url); toast(e.message); }
+  } catch (e) {
+    checkSheet(url);
+    const box = $('.sheet-box'); if (box) box.insertAdjacentHTML('beforeend', `<div class="alert">Проверка не получилась: ${esc(e.message)}</div>`);
+  }
 }
 async function runScan() {
-  showSheet(`<h3>Проверка на скам</h3><div class="scanwait"><i class="spin"></i><p class="muted">Проверяю домен, сертификат, сайт проекта и отзывы в интернете. Это может занять до минуты.</p></div>`);
+  scanWait('Проверка на скам');
   try {
     const p = await api(`/projects/${S.pid}/scan`, { method: 'POST' });
     const meta = p.scan; delete p.scan;
@@ -789,7 +812,10 @@ function render() {
   } else {
     $('#tabs').innerHTML = TABS.map(([k, n]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-key="${k}">
       ${ic('t_' + k, 24)}${n}</button>`).join('');
+    const home = S.tab === 'catalog' && !S.section;
     view.innerHTML = { catalog: catalogView, deals: dealsView, feed: feedView, fav: favView, rating: ratingView, profile: profileView }[S.tab]();
+    if (!home) S.homeShown = false;
+    else if (S.items && !S.homeShown) setTimeout(() => { S.homeShown = true; }, 700);
   }
   syncBack();
 }

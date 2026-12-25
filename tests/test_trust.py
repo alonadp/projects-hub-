@@ -1,4 +1,5 @@
 """Проверки того, что уже ломалось. Запуск из папки проекта: python -m unittest discover tests"""
+import asyncio
 import os
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from unittest import mock
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["BOT_TOKEN"] = ""
 
-from app import check, db, ingest, lapsha, risk, services, starter  # noqa: E402
+from app import check, db, ingest, check, lapsha, risk, services, starter  # noqa: E402
 
 
 class Trust(unittest.IsolatedAsyncioTestCase):
@@ -58,6 +59,9 @@ class Trust(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(added), len(starter.PROJECTS))
         self.assertEqual(await starter.run(1), [])
         self.assertEqual(await ingest.clean_refs(), [])  # свои реф-ссылки не считаются чужими
+
+    async def test_slow_step_does_not_lose_the_check(self):
+        self.assertEqual(await check._within(0.01, asyncio.sleep(1), "нет ответа"), "нет ответа")
 
     def test_more_post_tricks(self):
         post = "Для вывода пригласите 5 друзей или купите VIP. Токен даст x100! Партнёр Binance. Подключи кошелек и забери дроп."
