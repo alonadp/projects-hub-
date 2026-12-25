@@ -12,6 +12,9 @@ from . import blocklist, config, db, pageintel, risk, services, siteinfo, webint
 
 log = logging.getLogger("check")
 CACHE_H = 12
+# у каждого шага свой предел (сек): медленный шаг пропускаем и отдаём то, что успели, а не теряем всю проверку
+T_SITE, T_AI, T_WEB, T_TG_POSTS, T_TG_STATS = 25, 15, 55, 35, 10
+T_TOTAL = 120
 _quota_lock = asyncio.Lock()  # проверка лимита и запись попытки — одним шагом
 
 STATUS = {
@@ -43,6 +46,14 @@ def parse_target(raw: str) -> tuple[str, str, str]:
         return f"https://t.me/{seg}", f"t.me/{seg.lower()}", seg
     key = risk.registrable(host)
     return f"{p.scheme}://{p.netloc}{p.path or ''}".rstrip("/"), key, key.split(".")[0]
+
+
+async def _within(seconds: float, aw, default=None):
+    try:
+        return await asyncio.wait_for(aw, seconds)
+    except asyncio.TimeoutError:
+        log.warning("check: шаг не уложился в %s с", seconds)
+        return default
 
 
 def status_of(level: str, web: dict | None, score: int, bl: dict | None = None) -> str:
@@ -87,8 +98,8 @@ async def _collect(url: str, key: str, name: str) -> dict:
             async with httpx.AsyncClient() as c:
                 return await risk.whois_created(c, risk.registrable(host))
         created, ssl_state, pg, bl = await asyncio.gather(
-            dom(), risk.ssl_check(host) if url.startswith("https") else asyncio.sleep(0, 0), siteinfo.fetch_page(url, 7000),
-            blocklist.check(url), return_exceptions=True)
+            _within(T_SITE, dom()), _within(T_SITE, risk.ssl_check(host) if url.startswith("https") else asyncio.sleep(0, 0)),
+            _within(T_SITE, siteinfo.fetch_page(url, 7000)), _within(T_SITE, blocklist.check(url)), return_exceptions=True)
         created = created if isinstance(created, int) else 0
         ssl_state = ssl_state if isinstance(ssl_state, int) else 0
         text, page = pg if isinstance(pg, tuple) else ("", None)
@@ -98,23 +109,28 @@ async def _collect(url: str, key: str, name: str) -> dict:
     site = None
     tg_pre = None
     if is_tg:
-        tg_pre = await tg_task
+        tg_pre = await _within(T_TG_STATS, tg_task)
         if isinstance(tg_pre, dict) and tg_pre.get("about"):
             text = tg_pre["about"]
             page = pageintel.tg_page(tg_pre.get("title", ""), text)
     if text:
         try:
-            raw = (await siteinfo.ai_extract(text) if use_ai else None) or siteinfo.heuristic_extract(text)
+            raw = (await _within(T_AI, siteinfo.ai_extract(text)) if use_ai else None) or siteinfo.heuristic_extract(text)
             site = siteinfo.clean({**raw, "page": page} if page else raw)
         except Exception:
             log.exception("site extract")
     web_fn = webintel.smart_report
     subject = webintel._host(url) if is_tg else risk.registrable(host)
-    web, tgp = await asyncio.gather(web_fn(name, url), webintel.tg_posts(name, subject, [(tg_pre or {}).get("title", "")] if is_tg else None), return_exceptions=True)
+    slow = {"verdict": "no_data", "summary": "Поиск отзывов не успел ответить.", "scam_reports": 0, "positive_reports": 0,
+            "sources": [], "checked": 0, "found": 0, "search_failed": True, "mode": "free"}
+    web, tgp = await asyncio.gather(
+        _within(T_WEB, web_fn(name, url), slow),
+        _within(T_TG_POSTS, webintel.tg_posts(name, subject, [(tg_pre or {}).get("title", "")] if is_tg else None)),
+        return_exceptions=True)
     web = web if isinstance(web, dict) else None
     tg = tg_pre if is_tg and isinstance(tg_pre, dict) else None
     if not is_tg:
-        t2 = await webintel.tg_stats(webintel.tg_username(url, ""))
+        t2 = await _within(T_TG_STATS, webintel.tg_stats(webintel.tg_username(url, "")))
         tg = t2 if isinstance(t2, dict) else None
     web = webintel.merge_tg(web, tgp if isinstance(tgp, dict) else None)
     fkey = subject
@@ -148,7 +164,7 @@ async def run(raw: str, user_id: int, is_admin: bool = False, pro: bool = False)
             await _quota(user_id, is_admin, pro)
             slot = await db.run("INSERT INTO check_log(user_id, key, ts) VALUES(?,?,?)", (user_id, key, now))
         try:
-            res = await asyncio.wait_for(_collect(url, key, name), 100)
+            res = await asyncio.wait_for(_collect(url, key, name), T_TOTAL)
         except BaseException as ex:
             await db.run("DELETE FROM check_log WHERE rowid=?", (slot,))
             if isinstance(ex, asyncio.TimeoutError):

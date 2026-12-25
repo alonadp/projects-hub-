@@ -468,12 +468,15 @@ function checkSheet(prefill) {
 async function runCheck() {
   const url = ($('#chk_url') || {}).value;
   if (!url || url.trim().length < 3) throw new Error('Вставь ссылку');
-  showSheet(`<h3>Анализ проекта</h3><div class="scanwait"><i class="spin"></i><p class="muted">Разбираю проект: домен, сайт, упоминания в интернете. Это может занять до минуты.</p></div>`);
+  showSheet(`<h3>Анализ проекта</h3><div class="scanwait"><i class="spin"></i><p class="muted">Разбираю проект: домен, сайт, упоминания в интернете. Это может занять до двух минут, не закрывай окно.</p></div>`);
   try {
     const r = await api('/check', { method: 'POST', body: { url: url.trim() } });
     const box = $('.sheet-box'); if (!box) return;
     box.innerHTML = `<h3>${esc(r.key)}</h3>${scanResultHtml(r, { cached: r.cached })}`;
-  } catch (e) { checkSheet(url); toast(e.message); }
+  } catch (e) {
+    checkSheet(url);
+    const box = $('.sheet-box'); if (box) box.insertAdjacentHTML('beforeend', `<div class="alert">Проверка не получилась: ${esc(e.message)}</div>`);
+  }
 }
 async function runScan() {
   showSheet(`<h3>Проверка на скам</h3><div class="scanwait"><i class="spin"></i><p class="muted">Проверяю домен, сертификат, сайт проекта и отзывы в интернете. Это может занять до минуты.</p></div>`);
