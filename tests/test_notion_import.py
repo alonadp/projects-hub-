@@ -82,7 +82,58 @@ class NotionRun(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved[0]["checked"], "Публичная страница отвечает. Выплаты не подтверждены.")
         self.assertEqual(saved[0]["url"], "https://t.me/demo_bot?start=myref")
         self.assertEqual((await db.q1("SELECT link FROM ref_rules"))["link"], saved[0]["url"])
-        self.assertEqual(next(r for r in again if r["name"] == "Good")["state"], "duplicate")
+        self.assertEqual(next(r for r in again if r["name"] == "Good")["state"], "pending_existing")
+
+    async def test_reimport_replaces_existing_links_and_rules_without_publishing(self):
+        from app import ingest
+        async def add(url, status="pending", tg="", original=""):
+            return await db.run("INSERT INTO projects(name,category,short_desc,url,status,created_at,tg_url,ref_orig) VALUES('p','c','d',?,?,1,?,?)",
+                                (url,status,tg,original))
+        old = "https://t.me/demo_bot?start=foreign"
+        mine = "https://t.me/demo_bot?start=MY-CODE"
+        first = await add(old, "approved", old, old)
+        second = await add(old, "pending", "https://t.me/demo_news", old)
+        rejected = await add(old, "rejected")
+        different = await add("https://t.me/demo_bot/app?startapp=other")
+        w1 = await add("https://example.org/game1?ref=foreign")
+        w2 = await add("https://example.org/game2?ref=other")
+        await db.run("INSERT INTO ref_rules(key,link) VALUES(?,?)", ("t.me/demo_bot",old))
+        rows = notion_import.parse_export(export([
+            ["Demo","2026-12-25","","Бот / игра",mine],
+            ["Old demo","2026-12-24","","Бот / игра",old],
+            ["Game","2026-12-23","","Сайт","https://example.org/game1?ref=mine"],
+        ]))
+        client_factory = httpx.AsyncClient
+        async def good(*args):
+            return {"state":"reachable","reason":"public page responds","mentions":0}
+        with patch("app.notion_import._audit", side_effect=good) as audit, patch("app.notion_import.httpx.AsyncClient", side_effect=lambda: client_factory(transport=httpx.MockTransport(lambda req: httpx.Response(200)))):
+            r = await notion_import.run(rows,10)
+            self.assertEqual(audit.call_count,2)
+            again = await notion_import.run(rows,10)
+        self.assertEqual([x["state"] for x in r], ["approved","duplicate","pending_existing"])
+        self.assertEqual([x.get("ref_fixed",0) for x in r], [2,0,1])
+        self.assertEqual([x["state"] for x in again], ["approved","duplicate","pending_existing"])
+        self.assertEqual([x["id"] for x in await notion_import.review_queue()], [w1])
+        saved = {x["id"]:x for x in await db.q("SELECT * FROM projects")}
+        self.assertEqual(saved[first]["url"],mine)
+        self.assertEqual(saved[first]["tg_url"],mine)
+        self.assertEqual(saved[first]["status"],"approved")
+        self.assertEqual(saved[second]["url"],mine)
+        self.assertEqual(saved[second]["tg_url"],"https://t.me/demo_news")
+        self.assertEqual(saved[second]["status"],"pending")
+        self.assertEqual(saved[second]["ref_orig"],"")
+        self.assertEqual(saved[rejected]["url"],old)
+        self.assertEqual(saved[different]["url"],"https://t.me/demo_bot/app?startapp=other")
+        self.assertEqual(saved[w1]["url"],"https://example.org/game1?ref=mine")
+        self.assertEqual(saved[w2]["url"],"https://example.org/game2?ref=other")
+        self.assertEqual((await ingest.apply_ref(old))[0],mine)
+        self.assertEqual((await ingest.apply_ref("https://example.org/game1?ref=bad"))[0],"https://example.org/game1?ref=mine")
+        self.assertEqual((await ingest.apply_ref("https://example.org/game2?ref=bad"))[0],"https://example.org/game2")
+
+    async def test_old_reachable_page_without_recent_evidence_is_uncertain(self):
+        r = notion_import.parse_export(export([["Old","2025-09-01","","Бот / игра","https://t.me/old_bot"]]))[0]
+        with patch("app.notion_import.monitor.probe", new_callable=AsyncMock, return_value=(True, 10, 200)), patch("app.notion_import.tgindex.search", new_callable=AsyncMock, return_value=[]):
+            self.assertEqual((await notion_import._audit(None,r))["state"], "uncertain")
 
     async def test_recent_negative_and_owner_excluded(self):
         r = notion_import.parse_export(export([["Test", "2026-12-25", "https://t.me/source/1", "Бот / игра", "https://t.me/demo_bot"]]))[0]
