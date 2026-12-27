@@ -22,7 +22,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import check, config, db, deals, ingest, lapsha, jobs, monitor, services, siteinfo, starter, social, webintel
+from . import check, config, db, deals, ingest, lapsha, jobs, monitor, notion_import, services, siteinfo, starter, social, webintel
 
 log = logging.getLogger("bot")
 CAT_NAMES = {k: f"{e} {n}" for k, n, e in config.CATEGORIES}
@@ -1304,6 +1304,66 @@ async def cmd_shots(m: Message, command: CommandObject):
     LAST_PROJECT[m.from_user.id] = (pid, time.time())
     n = (await db.q1("SELECT COUNT(*) n FROM project_shots WHERE project_id=?", (pid,)))["n"]
     await m.answer(f"Ок, «{e(p['name'])}» (скринов: {n}). Присылай фото, они добавятся к этому проекту.")
+
+
+_notion_lock = asyncio.Lock()
+
+
+def _notion_file(m: Message) -> bool:
+    if not m.document or not m.from_user or not is_admin(m.from_user.id):
+        return False
+    name = (m.document.file_name or "").lower()
+    return (m.caption or "").strip().lower() == "/importnotion" or name.startswith("exportblock-")
+
+
+@router.message(Command("importnotion"), ~F.document)
+async def cmd_importnotion(m: Message):
+    if is_admin(m.from_user.id) and m.chat.type == "private":
+        await m.answer("Пришли ZIP или CSV из Notion как документ с подписью /importnotion. "
+                       "Проверю доступность и локальные сигналы по проектам, добавлю подходящие в очередь модерации. "
+                       "Платные API не используются; это не подтверждение выплат.")
+
+
+@router.message(F.document, F.chat.type == "private", _notion_file)
+async def on_notion_file(m: Message):
+    from collections import Counter
+    import io
+
+    if _notion_lock.locked():
+        return await m.answer("Импорт уже идёт. Дождись отчёта.")
+    if (m.document.file_size or 0) > notion_import.MAX_FILE:
+        return await m.answer("Файл больше 2 МБ. Экспортируй только таблицу проектов.")
+    async with _notion_lock:
+        try:
+            dest = io.BytesIO()
+            await m.bot.download(m.document, destination=dest)
+            rows = notion_import.parse_export(dest.getvalue())
+        except ValueError as exc:
+            return await m.answer(e(exc))
+        except Exception:
+            log.exception("Notion file download")
+            return await m.answer("Не смогла прочитать файл. Попробуй отправить CSV.")
+        note = await m.answer(f"Получила {len(rows)} строк. Проверка может занять несколько минут; можешь продолжать пользоваться ботом.")
+        async def progress(done, total):
+            try:
+                await note.edit_text(f"Проверяю Notion: {done} из {total}.")
+            except Exception:
+                pass
+        try:
+            results = await notion_import.run(rows, m.from_user.id, progress)
+        except Exception:
+            log.exception("Notion audit failed")
+            return await m.answer("Проверка прервалась. Отправь тот же файл снова: уже созданные карточки не дублируются.")
+        n = Counter(r["state"] for r in results)
+        await m.answer_document(BufferedInputFile(notion_import.report_csv(results), filename="radar-notion-report.csv"),
+            caption=(f"Готово: {len(rows)} строк. На модерации: {n['pending']}; дублей: {n['duplicate']}; "
+                     f"доступность неясна: {n['uncertain']}; сигналы риска: {n['risk']}; "
+                     f"отдельная проверка: {n['manual']}; ошибки: {n['invalid']}. "
+                     "Не публиковала автоматически. Выплаты не подтверждены; смотри /pending и проверяй карточки отдельно."))
+        try:
+            await note.edit_text("Проверка завершена. Отчёт ниже.")
+        except Exception:
+            pass
 
 
 @router.message((F.text | F.caption) & (F.chat.type == "private"))
