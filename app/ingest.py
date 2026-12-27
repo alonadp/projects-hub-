@@ -91,6 +91,31 @@ def dup_key(url: str) -> str:
     return url_key(clean) + "?" + urlencode(sorted(parse_qsl(query, keep_blank_values=True)))
 
 
+def project_ref_key(url: str) -> str:
+    """Authoritative referral for one exact project (not a whole shared website)."""
+    return rule_key(url) if identity.telegram_target(url) else "project:" + dup_key(url)
+
+
+async def save_project_ref(link: str) -> int:
+    """Store an explicit owner link and repair matching active cards without changing status."""
+    key = project_ref_key(link)
+    await db.run("INSERT INTO ref_rules(key,link) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET link=excluded.link",
+                 (key, link))
+    target = dup_key(link)
+    changed = 0
+    for p in await db.q("SELECT id,url,tg_url,ref_orig FROM projects WHERE status IN ('approved','pending')"):
+        if dup_key(p["url"]) != target:
+            continue
+        tg = p["tg_url"]
+        if tg and dup_key(tg) == target:
+            tg = link
+        if p["url"] != link or p["tg_url"] != tg or p["ref_orig"]:
+            changed += await db.run_rc(
+                "UPDATE projects SET url=?,tg_url=?,ref_orig='' WHERE id=? AND status IN ('approved','pending')",
+                (link, tg, p["id"]))
+    return changed
+
+
 TG_REF_RE = re.compile(r"^(\D*)(\d{5,12})$")
 
 
@@ -111,26 +136,20 @@ async def apply_ref(url: str) -> tuple[str, str]:
     """→ (итоговая ссылка, статус): applied (твоё правило) | auto (твой айди по шаблону для Telegram-проекта)
     | missing (в посте была чужая реф-ссылка, твоей нет) | none."""
     clean, had = strip_ref(url)
-    rule = await db.q1("SELECT link FROM ref_rules WHERE key=?", (rule_key(clean),))
-    if rule:
+    rule = await db.q1("SELECT link FROM ref_rules WHERE key=?", (project_ref_key(url),))
+    if not rule:
+        rule = await db.q1("SELECT link FROM ref_rules WHERE key=?", (rule_key(clean),))
+    if rule and dup_key(rule["link"]) == dup_key(url):
         return rule["link"], "applied"
-    auto = tg_auto_ref(url)
-    if auto:
-        return auto, "auto"
+    # A Telegram user ID is not necessarily a project's referral code.
+    # Never guess one: an explicit rule or a clean URL is safer.
     return clean, "missing" if had else "none"
 
 
 async def set_ref_rule(link: str) -> tuple[str, int]:
     """Сохранить правило и обновить уже добавленные проекты этого сайта. → (ключ, сколько обновлено)."""
     link = services.normalize_url(link)
-    key = rule_key(link)
-    await db.run("INSERT INTO ref_rules(key, link) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET link=excluded.link", (key, link))
-    n = 0
-    for p in await db.q("SELECT id, url FROM projects WHERE status IN ('approved','pending')"):
-        if rule_key(p["url"]) == key and p["url"] != link:
-            await db.run("UPDATE projects SET url=? WHERE id=?", (link, p["id"]))
-            n += 1
-    return key, n
+    return project_ref_key(link), await save_project_ref(link)
 
 
 async def clean_refs(apply: bool = False) -> list[tuple[int, str, str, str]]:
@@ -265,7 +284,7 @@ async def ingest(text: str, urls: list[str], source: str) -> dict:
     for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending')"):
         if url_key(p["url"]) == key:
             return {"status": "duplicate", "project": parsed}
-    tg = services.normalize_url(parsed["tg_url"]) if parsed["tg_url"] else ""
+    tg = (await apply_ref(services.normalize_url(parsed["tg_url"])))[0] if parsed["tg_url"] else ""
     pid = await db.run(
         """INSERT INTO projects(name, category, short_desc, description, url, tg_url, status, submitted_by, created_at, ref_orig)
            VALUES(?,?,?,?,?,?, 'pending', NULL, ?, ?)""",

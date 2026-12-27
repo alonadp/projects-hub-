@@ -801,9 +801,9 @@ async def cb_ref_question(c: CallbackQuery):
     p = await db.q1("SELECT * FROM projects WHERE id=?", (int(raw),))
     if not p:
         return await c.answer("Проект не найден", show_alert=True)
+    if not p["ref_orig"]:
+        return await c.answer("Уже обработано", show_alert=True)
     if action == "y":
-        if not p["ref_orig"]:
-            return await c.answer("Уже обработано", show_alert=True)
         key, n = await ingest.set_ref_rule(p["ref_orig"])
         await db.run("UPDATE projects SET ref_orig='' WHERE id=?", (p["id"],))
         note = f"✅ Запомнила как твою для <b>{e(key)}</b>. Теперь она подставляется во все проекты этого сайта (обновлено: {n})."
@@ -1320,7 +1320,7 @@ def _notion_file(m: Message) -> bool:
 async def cmd_importnotion(m: Message):
     if is_admin(m.from_user.id) and m.chat.type == "private":
         await m.answer("Пришли ZIP или CSV из Notion как документ с подписью /importnotion. "
-                       "Проверю доступность и локальные сигналы по проектам, добавлю подходящие в очередь модерации. "
+                       "Проверю проекты, исправлю старые ссылки по таблице и добавлю подходящие в очередь модерации. "
                        "Платные API не используются; это не подтверждение выплат.")
 
 
@@ -1357,7 +1357,7 @@ async def on_notion_file(m: Message):
         n = Counter(r["state"] for r in results)
         await m.answer_document(BufferedInputFile(notion_import.report_csv(results), filename="radar-notion-report.csv"),
             caption=(f"Готово: {len(rows)} строк. На модерации: {n['pending']}; дублей: {n['duplicate']}; "
-                     f"доступность неясна: {n['uncertain']}; сигналы риска: {n['risk']}; "
+                     f"ссылок исправлено: {n['ref_updated']}; доступность неясна: {n['uncertain']}; сигналы риска: {n['risk']}; "
                      f"отдельная проверка: {n['manual']}; ошибки: {n['invalid']}. "
                      "Не публиковала автоматически. Выплаты не подтверждены; смотри /pending и проверяй карточки отдельно."))
         try:

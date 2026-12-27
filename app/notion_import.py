@@ -201,8 +201,8 @@ async def _add(row, result, admin_id, source_text=""):
         (row["name"], category, short[:120], description, url, admin_id, now, 1, now,
          "Публичная страница отвечает. Выплаты не подтверждены.", now),
     )
-    # Preserve the exact owner-supplied referral link; don't overwrite existing rules.
-    await db.run("INSERT OR IGNORE INTO ref_rules(key,link) VALUES(?,?)", (ingest.rule_key(url), url))
+    # Imported owner links override stale rules for this exact project.
+    await ingest.save_project_ref(url)
     return pid
 
 
@@ -217,15 +217,23 @@ async def run(rows, admin_id, progress=None):
             results.append({**row, "state": "invalid", "reason": "Некорректное название или ссылка", "mentions": 0})
             continue
         key = _match_key(row["url"])
-        if key in have or key in seen:
-            results.append({**row, "state": "duplicate", "reason": "Уже есть в базе или таблице", "mentions": 0})
+        if key in seen:
+            results.append({**row, "state": "duplicate", "reason": "Повтор в таблице; оставлена самая свежая ссылка", "mentions": 0})
             continue
         seen.add(key)
         # Financial/referral offers need a different review from earning mini-apps.
         if row["category"] in ("Банк", "Криптокарта"):
             results.append({**row, "state": "manual", "reason": "Банковский/карточный продукт; нужна отдельная проверка условий", "mentions": 0})
             continue
+        if key in have:
+            changed = await ingest.save_project_ref(row["url"])
+            results.append({**row, "state": "ref_updated" if changed else "duplicate",
+                            "reason": f"Ссылка из Notion сохранена; исправлено карточек: {changed}",
+                            "mentions": 0})
+            continue
         todo.append(row)
+    if not todo:
+        return sorted(results, key=lambda r: r['date'], reverse=True)
     sources = await _source_texts(todo)
     sem = asyncio.Semaphore(4)
     async with httpx.AsyncClient() as client:
@@ -242,7 +250,9 @@ async def run(rows, admin_id, progress=None):
                     if pid:
                         result.update(state="pending", pid=pid)
                     else:
-                        result.update(state="duplicate", reason="Уже появилась карточка; не перезаписываем")
+                        changed = await ingest.save_project_ref(row["url"])
+                        result.update(state="ref_updated" if changed else "duplicate",
+                                      reason=f"Ссылка из Notion сохранена; исправлено карточек: {changed}")
                 results.append({**row, **result})
             if progress and (i == 0 or i + 12 >= len(todo) or (i + 12) % 60 == 0):
                 await progress(len(results), len(rows))
@@ -254,7 +264,7 @@ def report_csv(results):
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["Проект", "Дата поста", "Раздел", "Исходный пост", "Статус", "Причина", "Упоминаний", "Ссылки на отзывы из базы (не подтверждены)", "ID карточки"])
-    states = {"pending": "На модерации", "duplicate": "Дубль", "uncertain": "Активность неясна",
+    states = {"pending": "На модерации", "duplicate": "Дубль", "ref_updated": "Ссылка исправлена", "uncertain": "Активность неясна",
               "risk": "Нужна проверка риска", "invalid": "Ошибка ссылки", "manual": "Отдельная проверка"}
     def safe(v):
         s = str(v)

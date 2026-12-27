@@ -144,7 +144,7 @@ async def run(limit: int | None = None) -> dict:
         text = max(c["posts"], key=len)
         res = await ingest.ingest(text, [c["url"]], f"радар: {len(c['chans'])} кан.")
         await db.run("INSERT OR REPLACE INTO radar_seen(key, ts, mentions) VALUES(?,?,?)", (k, now, len(c["posts"])))
-        shown.append({"url": c["url"], "chans": len(c["chans"]), "status": res["status"]})
+        shown.append({"url": (await ingest.apply_ref(c["url"]))[0], "chans": len(c["chans"]), "status": res["status"]})
         if res["status"] == "created":
             created += 1
             pr = await db.q1("SELECT name, url FROM projects WHERE id=?", (res["pid"],))
