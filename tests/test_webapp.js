@@ -16,3 +16,26 @@ assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'))
 const live=vm.runInContext('liveView()',ctx);
 assert(live.includes('signalpoint alert'));assert(live.includes('Отчёт')===false);assert(live.includes('Новые жалобы'));assert(live.includes('&lt;script&gt;'));assert(!live.includes('<script>alert(1)</script>'));
 console.log('Home and live radar templates render, and escape untrusted notes.');
+
+const terms = vm.runInContext(`scanResultHtml({
+ risk:{level:'unknown',score:0,reasons:[]}, status_text:'Пока невозможно сделать вывод',
+ site:{needs_investment:false},
+ terms:{investment:'mixed',investment_label:'Бесплатный старт заявлен; упоминается депозит',
+ deposit_evidence:'<b>Депозит 10 USDT</b>',
+ high_return:{percent:0.5,hours:6,daily_percent:2,evidence:'<script>0,5% за цикл</script>'}}
+},{cached:false})`,ctx);
+assert(terms.includes('Бесплатный старт заявлен; упоминается депозит'));
+assert(terms.includes('2% в сутки'));
+assert(terms.includes('не доказательство скама'));
+assert(terms.includes('&lt;script&gt;'));
+assert(!terms.includes('<script>'));
+assert(!terms.includes('не нужно'));
+console.log('Conditional deposits and high-return warnings render without overstating evidence.');
+vm.runInContext(`S.radar={channels:31,items:[{id:2,name:'Проект',short_desc:'Текст',url:'https://t.me/example_bot',chans:2}],promos:[{code:'CAT2026',service:'t.me/example_bot',context:'<img onerror="evil">',last_ts:1700000000,chans:2,source:'https://t.me/demo_channel/7'}]}; S.radarTab='promos'`,ctx);
+const promo=vm.runInContext('radarBlock()', ctx);
+assert(promo.includes('Найти промокоды'));assert(promo.includes('CAT2026'));
+assert(promo.includes('https://t.me/demo_channel/7'));assert(promo.includes('Код · не проверен'));
+assert(!promo.includes('Одобрить'));assert(promo.includes('&lt;img onerror='));
+const projects=vm.runInContext("S.radarTab='projects'; radarBlock()",ctx);
+assert(projects.includes('Одобрить'));assert(!projects.includes('CAT2026'));
+console.log('Radar shows projects and promo codes in separate tabs with source and copy action.');
