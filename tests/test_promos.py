@@ -86,6 +86,33 @@ class PromoStore(unittest.IsolatedAsyncioTestCase):
                 ("gift code: OTHERGAME", "https://t.me/example_bot/one2", "demo_channel", 11, 1, now),
                 ("gift code: OTHERGAME", "https://t.me/example_bot/two", "demo_channel", 12, 1, now),
             ]
-            report = await radar.search_promos("https://t.me/example_bot/one")
+            report = await radar.search_promos("https://t.me/example_bot/one", web=False)
             self.assertEqual([r["code"] for r in report["promos"]], ["APPGAME"])
             self.assertTrue(all(c.kwargs["free_only"] for c in search.await_args_list))
+
+    async def test_giftkombat_variants_and_real_post_style(self):
+        now = int(time.time())
+        text = "🔑Шифр для Gift Kombat\nШифр на сегодня : `123450`\nПромокод для подписчиков : `EXAMPLE12-115631`\nhttps://t.me/gift_kombat_bot?startapp=123"
+        await db.run("INSERT INTO tg_index(username,mid,ts,text,links,blob) VALUES(?,?,?,?,?,?)",
+                     ("demo_channel", 80, now, text, "", text.lower()))
+        for q in ("giftkombat", "Gift Kombat", "@gift_kombat_bot"):
+            r = await radar.search_promos(q, public=False)
+            self.assertEqual({x["code"]: x["kind"] for x in r["promos"]}, {"EXAMPLE12-115631": "promo", "123450": "cipher"})
+
+    async def test_web_fallback_extracts_real_post_and_excludes_unrelated(self):
+        from datetime import datetime, timezone
+        stamp = datetime.now(timezone.utc).isoformat()
+        html = f"""<div class="tgme_widget_message" data-post="demo_channel/99">
+            <div class="tgme_widget_message_text">Gift Kombat<br>Промокод для подписчиков: <code>EXAMPLE2026-15</code><br><a href="https://t.me/gift_kombat_bot?startapp=77">Играть</a></div>
+            <time datetime="{stamp}"></time></div>
+            <div class="tgme_widget_message" data-post="demo_channel/100">
+            <div class="tgme_widget_message_text">OtherGame<br>Promo code: <code>NOTMINE2026</code><a href="https://t.me/other_game_bot">Play</a></div>
+            <time datetime="{stamp}"></time></div>"""
+        with patch("app.userbot.CLIENT", None), patch("app.webintel._search", new_callable=AsyncMock) as search, patch("app.siteinfo.fetch_html", new_callable=AsyncMock) as fetch:
+            search.return_value = [{"href":"https://t.me/s/demo_channel?before=101"}, {"href":"https://evil.example/x"}]
+            fetch.return_value = html
+            r = await radar.search_promos("giftkombat")
+            self.assertEqual([x["code"] for x in r["promos"]], ["EXAMPLE2026-15"])
+            self.assertEqual(r["promos"][0]["source"], "https://t.me/demo_channel/99")
+            self.assertEqual(r["web_pages"], 1)
+            self.assertTrue(all(c.args[0].startswith("https://t.me/s/") for c in fetch.await_args_list))

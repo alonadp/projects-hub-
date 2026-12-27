@@ -3,10 +3,11 @@
 Кандидаты проходят тот же разбор, что и посты из твоих каналов (ingest): ИИ или правила, подстановка твоей реф-ссылки,
 очередь модерации. Промокоды собираются отдельно, список для админа в /promo."""
 import asyncio
+from datetime import datetime
 import logging
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import config, db, ingest, services
 
@@ -17,11 +18,17 @@ SKIP_HOSTS = ("youtube.com", "youtu.be", "instagram.com", "twitter.com", "x.com"
               "play.google.com", "telegra.ph", "wikipedia.org", "github.com", "t.co", "bit.ly", "discord.gg", "discord.com", "reddit.com", "medium.com",
               "binance.com", "bybit.com", "okx.com", "coinmarketcap.com", "coingecko.com", "tonviewer.com", "tonscan.org", "ton.org", "telegram.org")
 PROMO_DAYS = 14
-KEY_RE = re.compile(r"(?i)(?<![\w-])(?:промо[\s-]*код(?:ом|у|а)?|промо|промокод|"
+KEY_RE = re.compile(r"(?i)(?<![\w-])(?:промо[\s-]*код(?:ом|у|а)?|промо|промокод|промик\w*|"
                     r"подар(?:очн|унк\w*)\w*\s+код|бонусн\w*\s+код|код\s+(?:активац\w*|бонуса|подарка)|"
                     r"(?:promo|gift|redeem|bonus|voucher|discount|coupon|reward)[\s-]*code|promocode|"
                     r"купон|coupon|voucher|promo|(?:use|enter|with)\s+code|код|code)(?![\w-])")
 TOKEN_RE = re.compile(r"(?P<quote>[`«\"'“‘])?(?P<code>[A-Za-zА-Яа-яІіЇїЄєҐґ0-9][A-Za-zА-Яа-яІіЇїЄєҐґ0-9_-]{2,31})(?![\w-])")
+QUALIFIER = re.compile(r"(?i)^\s*(?:для\s+(?:(?:моих|наших|всех)\s+)?(?:подписчик\w*|вас|читател\w*)|"
+                       r"for\s+(?:subscribers|followers|everyone|you)|"
+                       r"на\s+\d+[.,]?\d*\s*(?:активац\w*|\$?[A-Za-z]{2,8}|звезд\w*|монет\w*))"
+                       r"\s*[:：!—–=]+\s*")
+DAILY_CIPHER = re.compile(r"(?i)(?:шифр\s+(?:на\s+сегодня|дня)|ежедневн\w*\s+шифр|daily\s+cipher(?:\s+code)?)"
+                          r"[\s:：=→>\-–—`«\"'🎁🔑🔐]*([0-9]{6})(?![0-9])")
 PRIVATE_CODE = re.compile(r"(?i)verification|authentication|security|password|one[- ]time|login|otp|подтверждени|авторизаци|парол|входа|підтвердженн|авторизаці")
 STOP = {"promo", "code", "codes", "bonus", "free", "http", "https", "telegram", "канал", "промокод", "промо", "купон", "coupon", "bonus", "кода", "коды", "вводи", "введи", "ввести", "всех",
         "тоже", "есть", "будет", "можно", "после", "через", "только", "нужно", "ссылка", "ссылке", "ссылку", "первый", "новый", "новая", "бонус", "бесплатно", "регистрации", "регистрация",
@@ -40,6 +47,9 @@ def find_codes(text: str) -> list[dict]:
         # Исключаем коды входа/подтверждения, даже если они встретились в публичном посте.
         if PRIVATE_CODE.search(before + " " + tail[:30]):
             continue
+        qualifier = QUALIFIER.match(tail)
+        if qualifier:
+            tail = tail[qualifier.end():]
         sep = re.match(r"^[\s:：\-–—=→>\u200b🎁🎟🔥✨👉✅🔑]*", tail)
         rest = tail[sep.end():]
         t = TOKEN_RE.match(rest)
@@ -48,7 +58,7 @@ def find_codes(text: str) -> list[dict]:
         tok, quoted = t.group("code"), bool(t.group("quote"))
         low = tok.lower()
         after = rest[t.end():]
-        explicit = any(x in sep.group(0) for x in (":", "：", "="))
+        explicit = bool(qualifier) or any(x in sep.group(0) for x in (":", "：", "="))
         if low in STOP or after.startswith(("/", "@")) or re.match(r"\.[A-Za-z0-9]", after):
             continue
         if tok.isdigit():
@@ -201,6 +211,7 @@ def promo_query(raw: str) -> tuple[str, list[str], re.Pattern]:
     if not 3 <= len(q) <= 80:
         raise ValueError("Введи название приложения или @бот (3–80 символов)")
     low = q.lower()
+    compact_pattern = None
     if low.startswith(("t.me/", "telegram.me/", "https://t.me/", "https://telegram.me/", "http://t.me/", "http://telegram.me/")):
         target = telegram_target(services.normalize_url(q))
         if not target:
@@ -219,24 +230,149 @@ def promo_query(raw: str) -> tuple[str, list[str], re.Pattern]:
             raise ValueError("Введи название приложения")
         compact = re.sub(r"[\s_-]+", "", low)
         aliases = list(dict.fromkeys([low] + ([compact] if len(compact) >= 4 and compact != low else [])))
-        if re.fullmatch(r"[a-z0-9]{4,50}", compact) and not compact.endswith("bot"):
-            aliases += [compact + "bot", compact + "_bot"]
+        if 4 <= len(compact) <= 50 and compact.isalnum():
+            compact_pattern = r"[\s_-]*".join(re.escape(ch) for ch in compact)
+            if not compact.endswith("bot"):
+                aliases += [compact + "bot", compact + "_bot"]
+                compact_pattern += r"(?:[\s_-]*bot)?"
+
     # Границы слова и пути предотвращают совпадение с чужим app2, похожим на app.
-    rx = re.compile(r"(?<![\w])(?:" + "|".join(re.escape(a) for a in sorted(aliases, key=len, reverse=True)) + r")(?![\w/])", re.I)
+    patterns = [re.escape(a) for a in sorted(aliases, key=len, reverse=True)]
+    if compact_pattern:
+        patterns.append(compact_pattern)
+    rx = re.compile(r"(?<![\w])(?:" + "|".join(patterns) + r")(?![\w/])", re.I)
     return q, aliases, rx
 
 
-async def search_promos(raw: str, limit: int = 30, *, public: bool = True) -> dict:
+def _human_query(q: str, needles: list[str]) -> str:
+    """Для @gift_kombat_bot — gift kombat; для именованных app не убираем путь."""
+    if q.startswith("@"):
+        return re.sub(r"[_-]+", " ", re.sub(r"_?bot$", "", q[1:], flags=re.I)).strip()
+    if needles[0].startswith("t.me/"):
+        handle = needles[0].removeprefix("t.me/")
+        if "/" not in handle:
+            return re.sub(r"[_-]+", " ", re.sub(r"_?bot$", "", handle, flags=re.I)).strip()
+        return handle
+    return q
+
+
+def _parse_preview(html: str) -> list[dict]:
+    """Разбираем реальные отдельные публичные посты Telegram, не поисковый сниппет."""
+    from bs4 import BeautifulSoup
+    rows = []
+    soup = BeautifulSoup(html, "lxml")
+    for post in soup.select(".tgme_widget_message[data-post]"):
+        ident = post.get("data-post") or ""
+        if not re.fullmatch(r"[A-Za-z0-9_]{4,32}/[0-9]+", ident):
+            continue
+        body = post.select_one(".tgme_widget_message_text")
+        stamp = post.select_one("time[datetime]")
+        if not body or not stamp:
+            continue
+        try:
+            ts = int(datetime.fromisoformat(stamp["datetime"].replace("Z", "+00:00")).timestamp())
+        except (KeyError, ValueError, TypeError):
+            continue
+        links = [a.get("href") for a in body.select("a[href]")]
+        links.extend(a.get("href") for a in post.select(".tgme_widget_message_inline_button[href]"))
+        rows.append({"text": body.get_text("\n", strip=True)[:4000],
+                     "links": " ".join(u for u in links if isinstance(u, str))[:1500],
+                     "url": f"https://t.me/{ident}", "chan": "@" + ident.split("/")[0], "ts": ts})
+    return rows
+
+
+def _preview_url(raw: str) -> str:
+    """Только публичные страницы Telegram из выдачи; сохраняем параметры поиска."""
+    try:
+        p = urlsplit(raw)
+    except (ValueError, TypeError):
+        return ""
+    if p.scheme not in ("http", "https") or p.hostname not in ("t.me", "telegram.me"):
+        return ""
+    parts = p.path.strip("/").split("/")
+    if parts and parts[0] == "s":
+        parts = parts[1:]
+    if not parts or not re.fullmatch(r"[A-Za-z0-9_]{4,32}", parts[0]):
+        return ""
+    if parts[0].lower().endswith("bot"):
+        return ""
+    query = {k: v[0][:150] for k, v in parse_qs(p.query).items() if k in ("q", "before", "after") and v}
+    if len(parts) == 2 and parts[1].isdigit():
+        query["before"] = str(int(parts[1]) + 1)
+    return f"https://t.me/s/{parts[0]}" + ("?" + urlencode(query) if query else "")
+
+
+async def _web_promo_posts(q: str, needles: list[str]) -> tuple[list[dict], int]:
+    """Резерв: веб-поиск публичных Telegram-каналов, затем чтение исходных постов."""
+    from . import siteinfo, webintel
+    term = _human_query(q, needles).replace('"', '')[:80]
+    queries = [f'site:t.me/s "{term}" промокод OR промо OR шифр',
+               f'site:t.me/s "{term}" promo code OR gift code OR daily cipher',
+               f'site:t.me/s {term} промокод']
+    async def find(query):
+        try:
+            return await asyncio.wait_for(webintel._search(query), 12)
+        except Exception:
+            return []
+    result_sets = await asyncio.gather(*(find(query) for query in queries))
+    urls = []
+    for results in result_sets:
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            u = _preview_url(item.get("href") or item.get("url") or "")
+            if u and u not in urls:
+                urls.append(u)
+    # Ограничиваем число страниц, работаем параллельно и не зависим от платного поиска.
+    async def read(url):
+        try:
+            html = await asyncio.wait_for(siteinfo.fetch_html(url), 12)
+            return _parse_preview(html) if html else []
+        except Exception:
+            return []
+    lists = await asyncio.gather(*(read(url) for url in urls[:6]))
+    return [row for page in lists for row in page], min(len(urls), 6)
+
+
+async def _normalized_posts(q, now):
+    """Дополнительно ищем в локальной базе название без пробелов/дефисов/подчёркиваний."""
+    if q.startswith("@") or "/" in q:
+        return []
+    compact = re.sub(r"[\s_-]+", "", q.lower())
+    if len(compact) < 4 or not compact.isalnum():
+        return []
+    rows = await db.q("""SELECT username, mid, ts, text, links FROM tg_index
+                         WHERE ts>=? AND replace(replace(replace(blob, ' ', ''), '_', ''), '-', '') LIKE ?
+                         ORDER BY ts DESC LIMIT 500""",
+                      (now - PROMO_DAYS * DAY, f"%{compact}%"))
+    return [{"text": r["text"] or "", "links": r["links"] or "", "url": f"https://t.me/{r['username']}/{r['mid']}",
+             "chan": "@" + r["username"], "ts": r["ts"]} for r in rows]
+
+
+def _daily_codes(text):
+    """Игровой шифр отдельно от промокодов, только явный шестизначный Daily Cipher."""
+    out = []
+    for m in DAILY_CIPHER.finditer(text or ""):
+        if PRIVATE_CODE.search(text[max(0, m.start()-30):m.end()+10]):
+            continue
+        out.append({"code": m.group(1), "ctx": " ".join(text[max(0,m.start()-90):m.end()+100].split()), "kind": "cipher"})
+    return out
+
+
+async def search_promos(raw: str, limit: int = 30, *, public: bool = True, web: bool = True) -> dict:
     """Ищем свежие коды по запросу во всей базе, а не только в последних 30 находках."""
     from . import tgindex, userbot, webintel
     q, needles, rx = promo_query(raw)
     now = int(time.time())
     msgs = await tgindex.search(needles, limit=500)
+    msgs.extend(await _normalized_posts(q, now))
+    web_task = asyncio.create_task(_web_promo_posts(q, needles)) if public and web else None
     searched_public = False
+    web_pages = 0
     if public and userbot.CLIENT:
         searched_public = True
         # Только публичные посты и только бесплатные запросы, без вступления в каналы.
-        term = needles[0]
+        term = _human_query(q, needles)
         for marker in ("промокод", "code"):
             try:
                 raw_msgs = await asyncio.wait_for(webintel._public_posts(userbot.CLIENT, f"{term} {marker}", free_only=True), 8)
@@ -245,6 +381,12 @@ async def search_promos(raw: str, limit: int = 30, *, public: bool = True) -> di
                         msgs.append({"text": text, "links": links, "url": f"https://t.me/{username}/{mid}", "chan": f"@{username}", "ts": ts})
             except Exception:
                 log.info("optional public promo search unavailable", exc_info=True)
+    if web_task:
+        try:
+            web_rows, web_pages = await web_task
+            msgs.extend(web_rows)
+        except Exception:
+            log.info("web promo search unavailable", exc_info=True)
     found, seen = {}, set()
     checked = 0
     for row in sorted(msgs, key=lambda m: m.get("ts") or 0, reverse=True):
@@ -264,14 +406,17 @@ async def search_promos(raw: str, limit: int = 30, *, public: bool = True) -> di
             continue
         service, url = next(iter(targets.items())) if targets else ("", "")
         direct = bool(service and rx.search(service))
-        for c in find_codes(text):
+        for c in find_codes(text) + _daily_codes(text):
+            kind = c.get("kind", "promo")
+            if kind == "cipher" and ts < now - 30 * 3600:
+                continue
             if not direct and not rx.search(c["ctx"]):
                 continue
             # Явная ссылка на другой сервис вызывает неоднозначность.
             if service and not direct:
                 continue
-            k = (c["code"], service)
-            f = found.setdefault(k, {"code": c["code"], "service": service, "url": url, "context": c["ctx"][:260],
+            k = (c["code"], service, kind)
+            f = found.setdefault(k, {"code": c["code"], "kind": kind, "service": service, "url": url, "context": c["ctx"][:260],
                                     "last_ts": ts, "source": source, "channels": set(),
                                     "match": "Ссылка совпала" if direct else "Название рядом с кодом"})
             f["channels"].add(row.get("chan") or source.split("/")[3])
@@ -280,4 +425,4 @@ async def search_promos(raw: str, limit: int = 30, *, public: bool = True) -> di
         f["chans"] = len(f.pop("channels"))
         items.append(f)
     items.sort(key=lambda f: (f["last_ts"], f["chans"]), reverse=True)
-    return {"query": q, "promos": items[:limit], "checked": checked, "public_attempted": searched_public}
+    return {"query": q, "promos": items[:limit], "checked": checked, "public_attempted": searched_public, "web_pages": web_pages}
