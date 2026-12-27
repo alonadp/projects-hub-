@@ -17,7 +17,7 @@ SELECT p.*,
  (SELECT value FROM votes v WHERE v.project_id=p.id AND v.user_id=:uid) AS my_vote,
  (SELECT verdict FROM verdicts d WHERE d.project_id=p.id AND d.user_id=:uid) AS my_verdict,
  EXISTS(SELECT 1 FROM favorites f WHERE f.project_id=p.id AND f.user_id=:uid) AS my_fav,
- (SELECT COUNT(*) FROM proofs r WHERE r.project_id=p.id AND r.status='approved') AS proofs,
+ (SELECT COUNT(DISTINCT r.user_id) FROM proofs r WHERE r.project_id=p.id AND r.status='approved') AS proofs,
  (SELECT AVG(ok)*100.0 FROM checks k WHERE k.project_id=p.id AND k.ts>:since) AS uptime,
  (SELECT COUNT(*) FROM checks k WHERE k.project_id=p.id AND k.ts>:since) AS checks_n
 FROM projects p

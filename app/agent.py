@@ -150,7 +150,7 @@ class Run:
         return "\n".join(items[:25])[:TOOL_CHARS] or "постов не найдено"
 
 
-def clean(d: dict, found: dict[str, str], own: str) -> dict | None:
+def clean(d: dict, found: dict[str, str], own: str, subject: str = "") -> dict | None:
     """Ответ модели недоверенный: вердикт из списка, числа в диапазоне, ссылки только из реально найденных."""
     if not isinstance(d, dict) or d.get("verdict") not in VERDICTS:
         return None
@@ -163,17 +163,25 @@ def clean(d: dict, found: dict[str, str], own: str) -> dict | None:
 
     from . import webintel
     src = []
+    own_bucket = webintel.source_bucket("https://" + subject) if subject else ("t.me/" + own if own else "")
     for it in d.get("sources") or []:
         if not isinstance(it, dict):
             continue
         u = it.get("url")
-        if isinstance(u, str) and u in found and not (own and re.match(rf"https?://(?:www\.)?t\.me/(?:s/)?{re.escape(own)}(?:[/?#]|$)", u.lower())) and len(src) < 8:
+        if isinstance(u, str) and u in found and webintel.source_bucket(u) and webintel.source_bucket(u) != own_bucket and not (own and re.match(rf"https?://(?:www\.)?t\.me/(?:s/)?{re.escape(own)}(?:[/?#]|$)", u.lower())) and len(src) < 8:
             tone = it.get("tone") if it.get("tone") in TONES else "neu"
             note = webintel.quote(str(it.get("note") or found[u] or ""))[:90] or "источник"
             src.append({"url": u, "title": note, "tone": tone})
     wd = [str(x).strip()[:120] for x in (d.get("withdrawals") or []) if isinstance(x, (str, int, float)) and str(x).strip()][:5]
-    return {"verdict": d["verdict"], "summary": str(d.get("summary") or "").strip()[:500], "scam_reports": num(d.get("scam_reports")),
-            "positive_reports": num(d.get("positive_reports")), "withdrawals": wd, "payout_status": d.get("payout_status") if d.get("payout_status") in ("confirmed", "disputed", "complaints", "unknown") else "unknown", "sources": src, "checked": len(found), "mode": "agent"}
+    pos = min(num(d.get("positive_reports")), webintel.confirming_sources({"sources": src}))
+    neg = min(num(d.get("scam_reports")), len({webintel.source_bucket(x["url"]) for x in src if x["tone"] in ("neg", "mixed")}))
+    verdict = d["verdict"]
+    if not src or (verdict == "positive" and pos < 2) or (verdict == "negative" and not neg):
+        verdict = "no_data"
+    summary = str(d.get("summary") or "").strip()[:500] if verdict != "no_data" else "Недостаточно независимых подтверждённых источников для вывода."
+    payout = d.get("payout_status") if verdict != "no_data" and d.get("payout_status") in ("confirmed", "disputed", "complaints", "unknown") else "unknown"
+    return {"verdict": verdict, "summary": summary, "scam_reports": neg,
+            "positive_reports": pos, "withdrawals": wd, "payout_status": payout, "sources": src, "checked": len(found), "mode": "agent"}
 
 
 def _parse(text: str) -> dict | None:
@@ -211,7 +219,7 @@ async def run(name: str, subject: str, extra: str = "", trace: list | None = Non
     if not prov:
         return None
     st = Run(trace)
-    own = subject.split("/", 1)[1].lower() if subject.startswith("t.me/") else ""
+    own = subject.split("/")[1].lower() if subject.startswith("t.me/") else ""
     what = f"Telegram-бот или канал {subject} (имя @{name})" if own else f"сайт {subject}"
     task = f"Проект: {name}. Это {what}. {extra}Проанализируй проект и дай итог JSON."
     msgs: list = [{"role": "user", "content": task}]
@@ -264,7 +272,7 @@ async def run(name: str, subject: str, extra: str = "", trace: list | None = Non
         return None
     if trace is not None:
         trace.append(f"итог модели: {final[:300]!r}")
-    res = clean(_parse(final) or {}, st.found, own)
+    res = clean(_parse(final) or {}, st.found, own, subject)
     if res:
         log.info("agent done for %s: %s, %d tool calls, %d urls", name, res["verdict"], st.tool_calls, len(st.found))
     return res

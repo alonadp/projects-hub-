@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import blocklist, config, db, pageintel, risk, services, siteinfo, webintel
+from . import blocklist, config, db, identity, pageintel, risk, services, siteinfo, webintel
 
 log = logging.getLogger("check")
 CACHE_H = 12
@@ -43,7 +43,10 @@ def parse_target(raw: str) -> tuple[str, str, str]:
         seg = p.path.strip("/").split("/")[0]
         if not seg or seg.startswith("+") or seg.lower() in ("joinchat", "addstickers", "share", "s"):
             raise CheckError("Для Telegram пришли ссылку на бота или канал вида t.me/название")
-        return f"https://t.me/{seg}", f"t.me/{seg.lower()}", seg
+        target = identity.telegram_target(url)
+        if not target:
+            raise CheckError("Некорректное имя Telegram")
+        return "https://" + target, target, target.removeprefix("t.me/")
     key = risk.registrable(host)
     return f"{p.scheme}://{p.netloc}{p.path or ''}".rstrip("/"), key, key.split(".")[0]
 
@@ -62,7 +65,7 @@ def status_of(level: str, web: dict | None, score: int, bl: dict | None = None) 
         return "serious"
     if level == "mid":
         return "warning"
-    if level == "low" and v == "positive" and (web or {}).get("positive_reports", 0) >= 2:
+    if level == "low" and v == "positive" and (web or {}).get("positive_reports", 0) >= 2 and webintel.confirming_sources(web) >= 2:
         return "confirmed"
     return "unknown"
 
@@ -143,9 +146,9 @@ async def _collect(url: str, key: str, name: str) -> dict:
                       url=url, domain_created=created, ssl_state=ssl_state, ext=ext, now=now, open_data=True,
                       page=(site or {}).get("page"), bl=bl)
     st = status_of(rk["level"], web, rk["score"], bl)
-    if rk["level"] == "low" and st == "unknown" and is_tg and not (tg and (tg.get("verified") or (tg.get("age_days") or 0) >= 365)) \
-            and not (web and (web.get("tg_posts") or {}).get("earliest") and now - web["tg_posts"]["earliest"] >= 180 * 86400):
-        rk = {**rk, "level": "unknown"}  # у бота нет домена и истории: «низкий риск» без доказательств был бы обманом
+    if rk["level"] == "low" and st == "unknown":
+        # An absence of identified risks is not evidence of safety, for websites or Mini Apps.
+        rk = {**rk, "level": "unknown"}
     return {
         "url": url, "key": key, "name": name, "risk": rk, "domain": risk.domain_info(url, created, now), "ssl_state": ssl_state,
         "ext": ext, "site": site, "blocklist": bl if bl and bl.get("hit") else None,
