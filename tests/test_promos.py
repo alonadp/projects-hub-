@@ -2,7 +2,7 @@ import os
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 from app import config, db, radar
 
@@ -58,3 +58,34 @@ class PromoStore(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["CAT2026"]["source"], "https://t.me/demo_channel/7")
         self.assertNotIn("start=", rows["CAT2026"]["url"])
         self.assertEqual(rows["OTHER12"]["service"], "")
+
+    async def test_target_search_excludes_unrelated_projects(self):
+        now = int(time.time())
+        posts = [
+            ("demo_channel", 1, now, "PONSCAT gift code: CAT2026 https://t.me/ponscatbot"),
+            ("other_channel", 2, now, "OtherCat promo: OTHER2026 https://t.me/othercatbot"),
+            ("similar_channel", 3, now, "Ponscatbot2 promo: FAKE2026 https://t.me/ponscatbot2"),
+            ("old_channel", 4, now - 30 * 86400, "PONSCAT promo: OLD2026"),
+            ("mixed_channel", 5, now, "PONSCAT https://t.me/ponscatbot OtherCat gift code: WRONG22 https://t.me/othercatbot"),
+            ("named_channel", 6, now, "PONSCAT промо: CATGIFT"),
+            ("named_channel", 7, now, "OtherCat promo: WRONG33. PONSCAT упоминается https://t.me/othercatbot"),
+        ]
+        for channel, mid, ts, text in posts:
+            await db.run("INSERT INTO tg_index(username,mid,ts,text,links,blob) VALUES(?,?,?,?,?,?)",
+                         (channel, mid, ts, text, "", text.lower()))
+        result = await radar.search_promos("PONSCAT", public=False)
+        self.assertEqual({r["code"] for r in result["promos"]}, {"CAT2026", "CATGIFT"})
+        exact = await radar.search_promos("@ponscatbot", public=False)
+        self.assertEqual({r["code"] for r in exact["promos"]}, {"CAT2026"})
+
+    async def test_named_apps_and_optional_free_public_search(self):
+        now = int(time.time())
+        with patch("app.userbot.CLIENT", object()), patch("app.webintel._public_posts", new_callable=AsyncMock) as search:
+            search.return_value = [
+                ("gift code: APPGAME", "https://t.me/example_bot/one", "demo_channel", 10, 1, now),
+                ("gift code: OTHERGAME", "https://t.me/example_bot/one2", "demo_channel", 11, 1, now),
+                ("gift code: OTHERGAME", "https://t.me/example_bot/two", "demo_channel", 12, 1, now),
+            ]
+            report = await radar.search_promos("https://t.me/example_bot/one")
+            self.assertEqual([r["code"] for r in report["promos"]], ["APPGAME"])
+            self.assertTrue(all(c.kwargs["free_only"] for c in search.await_args_list))
