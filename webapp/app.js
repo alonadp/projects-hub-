@@ -824,7 +824,7 @@ function radarBlock() {
       <div class="two" style="margin-top:8px"><button class="btn main" data-act="radarok" data-id="${i.id}">Одобрить</button><button class="btn" data-act="radarno" data-id="${i.id}">Отклонить</button></div></div>`).join('') : '';
   const promoRows = S.promoSearch ? S.promoSearch.promos : (R ? R.promos : []);
   const promos = promoRows.map(p => `<div class="box" style="margin:10px 0">
-      <div class="rrow"><span class="hint">Код · не проверен</span><span class="hint">${ago(p.last_ts)}</span></div>
+      <div class="rrow"><span class="hint">${p.kind === 'cipher' ? 'Ежедневный шифр · проверь дату' : 'Код · не проверен'}</span><span class="hint">${ago(p.last_ts)}</span></div>
       <b style="display:block;color:var(--accent);font-size:23px;overflow-wrap:anywhere">${esc(p.code)}</b>
       <div class="hint" style="overflow-wrap:anywhere">${esc(p.service || 'Сервис не определён')} · каналов: ${p.chans}${p.match ? ' · '+esc(p.match) : ''}</div>
       <p class="desc" style="margin:8px 0;overflow-wrap:anywhere;word-break:normal">${esc(p.context)}</p>
@@ -836,7 +836,7 @@ function radarBlock() {
       <label class="f"><span>Найти код для приложения</span><input id="promo_query" maxlength="80" placeholder="Название или @бот" value="${esc(S.promoQuery)}" autocomplete="off"></label>
       <button class="btn main block" data-act="promosearch">Искать по названию</button>
       <button class="btn block" style="margin-top:6px" data-act="radarpromos">Все свежие промокоды</button>
-      ${S.promoSearch ? `<div class="hint" style="margin:8px 0">Поиск: ${esc(S.promoSearch.query)} · найдено кодов: ${promoRows.length} · проверено совпавших постов: ${S.promoSearch.checked}${S.promoSearch.public_attempted ? ' · попытка поиска в публичных постах' : ' · база каналов'}</div>` : ''}
+      ${S.promoSearch ? `<div class="hint" style="margin:8px 0">Поиск: ${esc(S.promoSearch.query)} · найдено кодов: ${promoRows.length} · проверено совпавших постов: ${S.promoSearch.checked}${S.promoSearch.public_attempted ? ' · попытка поиска в публичных постах' : ' · база каналов'} · страниц из веб-поиска: ${S.promoSearch.web_pages || 0}</div>` : ''}
       ${R ? (promos || '<div class="muted" style="margin-top:10px">' + (S.promoSearch ? 'Свежих кодов для этого запроса не найдено. Попробуй @бот или точное название.' : 'Свежих кодов пока нет. Нажми «Все свежие промокоды».') + '</div>') : '<div class="muted">Загрузка…</div>'}`
       : `<p class="muted" style="margin:0 0 10px">Новые проекты из каналов. Публикуются только после одобрения.</p>
       <button class="btn main block" data-act="radarrun">Найти новые проекты</button>
