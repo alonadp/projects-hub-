@@ -635,19 +635,23 @@ async def cmd_promo(m: Message, command: CommandObject):
     query = (command.args or "").strip()
     if query:
         try:
-            rows = (await radar.search_promos(query, 15))["promos"]
+            result = await radar.search_promos(query, 10)
+            rows = result["promos"]
         except ValueError as err:
             return await m.answer(e(err))
     else:
         await radar.collect_promos()
         rows = await radar.promo_list(15)
     if not rows:
-        return await m.answer("По этому запросу свежих кодов не нашла. Попробуй точное название или @бот. Это не значит, что кодов не существует." if query else "Промокодов пока не нашла. Можно искать по приложению: /promo название")
+        return await m.answer(f"Свежих кодов не нашла. Совпавших постов: {result['checked']}, страниц публичных каналов проверено: {result.get('web_pages', 0)}. Это не значит, что кодов нет. Попробуй точную ссылку или название." if query else "Промокодов пока не нашла. Можно искать по приложению: /promo название")
     out = []
     for r in rows:
         age = max(0, (int(time.time()) - r["last_ts"]) // 86400)
-        out.append(f"<code>{e(r['code'])}</code> · {e(r['service'] or 'сервис не определён')} · каналов {r['chans']}, {age} дн. назад\n<i>{e(r['context'])}</i>\n<a href=\"{e(r['source'], quote=True)}\">Исходный пост</a>")
-    await m.answer("🎟 Промокоды (проверь перед публикацией, они из чужих постов):\n\n" + "\n\n".join(out), disable_web_page_preview=True)
+        kind = "🎮 Ежедневный шифр (проверь дату) · " if r.get("kind") == "cipher" else "🎟 "
+        out.append(f"{kind}<code>{e(r['code'])}</code> · {e(r['service'] or 'сервис не определён')} · каналов {r['chans']}, {age} дн. назад\n<i>{e(r['context'])}</i>\n<a href=\"{e(r['source'], quote=True)}\">Исходный пост</a>")
+    title = "🎟 Игровые коды из открытых постов (активация не проверена):\n\n"
+    for i in range(0, len(out), 5):
+        await m.answer(title + "\n\n".join(out[i:i+5]), disable_web_page_preview=True)
 
 
 @router.message(Command("watch"))
