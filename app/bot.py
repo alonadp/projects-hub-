@@ -48,7 +48,8 @@ def app_url(pid: int | None = None) -> str:
 def start_kb(pid: int | None = None) -> InlineKeyboardMarkup:
     kb = open_kb(pid)
     kb.inline_keyboard.append([InlineKeyboardButton(text="🆘 Попал на скам?", callback_data="sos")])
-    kb.inline_keyboard.append([InlineKeyboardButton(text="🎁 Халява", callback_data="hal:menu")])
+    if config.DEALS_ENABLED:
+        kb.inline_keyboard.append([InlineKeyboardButton(text="🎁 Халява", callback_data="hal:menu")])
     return kb
 
 
@@ -626,15 +627,22 @@ async def cmd_radar(m: Message):
 
 
 @router.message(Command("promo"))
-async def cmd_promo(m: Message):
+async def cmd_promo(m: Message, command: CommandObject):
     """/promo — промокоды, которые встретились в каналах из базы за две недели"""
     if not is_admin(m.from_user.id):
         return
     from . import radar
-    await radar.collect_promos()
-    rows = await radar.promo_list(15)
+    query = (command.args or "").strip()
+    if query:
+        try:
+            rows = (await radar.search_promos(query, 15))["promos"]
+        except ValueError as err:
+            return await m.answer(e(err))
+    else:
+        await radar.collect_promos()
+        rows = await radar.promo_list(15)
     if not rows:
-        return await m.answer("Промокодов пока не нашла. Они появляются, когда в каналах из базы пишут «промокод …».")
+        return await m.answer("По этому запросу свежих кодов не нашла. Попробуй точное название или @бот. Это не значит, что кодов не существует." if query else "Промокодов пока не нашла. Можно искать по приложению: /promo название")
     out = []
     for r in rows:
         age = max(0, (int(time.time()) - r["last_ts"]) // 86400)

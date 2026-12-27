@@ -211,6 +211,8 @@ async def run_scheduler(bot) -> None:
 
     async def deals_job():
         """Раз в день ищем халяву и присылаем админам на одобрение."""
+        if not config.DEALS_ENABLED:
+            return
         from . import deals
         from .bot import notify_admins_deals
         while True:

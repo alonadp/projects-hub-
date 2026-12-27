@@ -160,6 +160,7 @@ async def me(user=Depends(current_user)):
         "quiz": quiz,  # None — ещё не проходил: приложение покажет вопросы
         "bot": config.BOT_USERNAME,
         "simple": config.SIMPLE_UI,
+        "deals_enabled": config.DEALS_ENABLED,
         "categories": [{"key": k, "name": n, "emoji": em} for k, n, em in config.CATEGORIES],
     }
 
@@ -722,6 +723,20 @@ async def radar_promos_refresh(user=Depends(current_user)):
     _admin(user)
     await radar.collect_promos()
     return {"promos": await radar.promo_list()}
+
+
+class PromoSearchIn(BaseModel):
+    query: str = Field(min_length=3, max_length=80)
+
+
+@router.post("/radar/promos/search")
+async def radar_promos_search(body: PromoSearchIn, user=Depends(current_user)):
+    from . import radar
+    _admin(user)
+    try:
+        return await radar.search_promos(body.query)
+    except ValueError as err:
+        raise HTTPException(400, str(err))
 
 
 @router.post("/radar/{pid}/{action}")

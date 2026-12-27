@@ -2,6 +2,7 @@
 Проект становится кандидатом, если его ссылка встречается в нескольких разных каналах за неделю (или в одном крупном).
 Кандидаты проходят тот же разбор, что и посты из твоих каналов (ingest): ИИ или правила, подстановка твоей реф-ссылки,
 очередь модерации. Промокоды собираются отдельно, список для админа в /promo."""
+import asyncio
 import logging
 import re
 import time
@@ -191,3 +192,92 @@ async def promo_list(limit: int = 30) -> list[dict]:
                          ORDER BY last_ts DESC, chans DESC LIMIT ?""",
                       (int(time.time()) - PROMO_DAYS * DAY, limit))
     return [dict(r) for r in rows]
+
+
+def promo_query(raw: str) -> tuple[str, list[str], re.Pattern]:
+    """Поиск по названиям и точным Telegram-адресам, без смешения именованных Mini Apps."""
+    from .identity import telegram_target
+    q = " ".join((raw or "").strip().split())
+    if not 3 <= len(q) <= 80:
+        raise ValueError("Введи название приложения или @бот (3–80 символов)")
+    low = q.lower()
+    if low.startswith(("t.me/", "telegram.me/", "https://t.me/", "https://telegram.me/", "http://t.me/", "http://telegram.me/")):
+        target = telegram_target(services.normalize_url(q))
+        if not target:
+            raise ValueError("Не похоже на ссылку приложения Telegram")
+        handle = target.removeprefix("t.me/")
+        aliases = [target, "telegram.me/" + handle]
+        if "/" not in handle:
+            aliases += ["@" + handle, handle]
+    elif low.startswith("@"):
+        handle = low[1:]
+        if not re.fullmatch(r"[a-z0-9_]{3,64}", handle):
+            raise ValueError("Некорректный @бот")
+        aliases = [handle, "@" + handle]
+    else:
+        if not any(ch.isalnum() for ch in q):
+            raise ValueError("Введи название приложения")
+        compact = re.sub(r"[\s_-]+", "", low)
+        aliases = list(dict.fromkeys([low] + ([compact] if len(compact) >= 4 and compact != low else [])))
+        if re.fullmatch(r"[a-z0-9]{4,50}", compact) and not compact.endswith("bot"):
+            aliases += [compact + "bot", compact + "_bot"]
+    # Границы слова и пути предотвращают совпадение с чужим app2, похожим на app.
+    rx = re.compile(r"(?<![\w])(?:" + "|".join(re.escape(a) for a in sorted(aliases, key=len, reverse=True)) + r")(?![\w/])", re.I)
+    return q, aliases, rx
+
+
+async def search_promos(raw: str, limit: int = 30, *, public: bool = True) -> dict:
+    """Ищем свежие коды по запросу во всей базе, а не только в последних 30 находках."""
+    from . import tgindex, userbot, webintel
+    q, needles, rx = promo_query(raw)
+    now = int(time.time())
+    msgs = await tgindex.search(needles, limit=500)
+    searched_public = False
+    if public and userbot.CLIENT:
+        searched_public = True
+        # Только публичные посты и только бесплатные запросы, без вступления в каналы.
+        term = needles[0]
+        for marker in ("промокод", "code"):
+            try:
+                raw_msgs = await asyncio.wait_for(webintel._public_posts(userbot.CLIENT, f"{term} {marker}", free_only=True), 8)
+                for text, links, username, mid, _cid, ts in raw_msgs:
+                    if username and re.fullmatch(r"[A-Za-z0-9_]{4,32}", username) and mid > 0:
+                        msgs.append({"text": text, "links": links, "url": f"https://t.me/{username}/{mid}", "chan": f"@{username}", "ts": ts})
+            except Exception:
+                log.info("optional public promo search unavailable", exc_info=True)
+    found, seen = {}, set()
+    checked = 0
+    for row in sorted(msgs, key=lambda m: m.get("ts") or 0, reverse=True):
+        ts, source = row.get("ts") or 0, row.get("url") or ""
+        if ts < now - PROMO_DAYS * DAY or not re.fullmatch(r"https://t\.me/[A-Za-z0-9_]{4,32}/[0-9]+", source) or source in seen:
+            continue
+        seen.add(source)
+        text = row.get("text") or ""
+        blob = text + " " + (row.get("links") or "")
+        if not rx.search(blob):
+            continue
+        checked += 1
+        targets = {ingest.url_key(u): ingest.strip_ref(u)[0] for u in
+                   (services.normalize_url(x) for x in ingest.extract_urls(blob)) if _good_url(u)}
+        # Если пост рекламирует разные приложения, не присваиваем коду случайный проект.
+        if len(targets) > 1:
+            continue
+        service, url = next(iter(targets.items())) if targets else ("", "")
+        direct = bool(service and rx.search(service))
+        for c in find_codes(text):
+            if not direct and not rx.search(c["ctx"]):
+                continue
+            # Явная ссылка на другой сервис вызывает неоднозначность.
+            if service and not direct:
+                continue
+            k = (c["code"], service)
+            f = found.setdefault(k, {"code": c["code"], "service": service, "url": url, "context": c["ctx"][:260],
+                                    "last_ts": ts, "source": source, "channels": set(),
+                                    "match": "Ссылка совпала" if direct else "Название рядом с кодом"})
+            f["channels"].add(row.get("chan") or source.split("/")[3])
+    items = []
+    for f in found.values():
+        f["chans"] = len(f.pop("channels"))
+        items.append(f)
+    items.sort(key=lambda f: (f["last_ts"], f["chans"]), reverse=True)
+    return {"query": q, "promos": items[:limit], "checked": checked, "public_attempted": searched_public}
