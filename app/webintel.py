@@ -444,7 +444,7 @@ TOPICS = ("вывод", "не платит", "скам", "выплата", "от
 _public_search_off = False  # поиск по всем публичным постам требует Telegram Premium; без него не пробуем
 
 
-async def _public_posts(client, q: str) -> list[tuple]:
+async def _public_posts(client, q: str, *, free_only: bool = False) -> list[tuple]:
     """Поиск по публичным постам всего Telegram (messages из channels.searchPosts).
     Бесплатных запросов в день мало; платные (за Stars) не используем. Возвращает (текст, ссылки, @канал, id, id канала)."""
     from telethon.tl.functions.channels import CheckSearchPostsFloodRequest, SearchPostsRequest
@@ -457,7 +457,7 @@ async def _public_posts(client, q: str) -> list[tuple]:
     stars = 0
     if not (getattr(fl, "query_is_free", False) or getattr(fl, "remains", 0) > 0):
         cost = int(getattr(fl, "stars_amount", 0) or 0)
-        if not (config.TG_SEARCH_STARS and 0 < cost <= config.TG_SEARCH_STARS):
+        if free_only or not (config.TG_SEARCH_STARS and 0 < cost <= config.TG_SEARCH_STARS):
             log.info("searchPosts: free quota is over")
             return []
         stars = cost  # владелец разрешил платить за запрос Stars

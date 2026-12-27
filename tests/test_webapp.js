@@ -33,9 +33,14 @@ assert(!terms.includes('не нужно'));
 console.log('Conditional deposits and high-return warnings render without overstating evidence.');
 vm.runInContext(`S.radar={channels:31,items:[{id:2,name:'Проект',short_desc:'Текст',url:'https://t.me/example_bot',chans:2}],promos:[{code:'CAT2026',service:'t.me/example_bot',context:'<img onerror="evil">',last_ts:1700000000,chans:2,source:'https://t.me/demo_channel/7'}]}; S.radarTab='promos'`,ctx);
 const promo=vm.runInContext('radarBlock()', ctx);
-assert(promo.includes('Найти промокоды'));assert(promo.includes('CAT2026'));
+assert(promo.includes('Искать по названию'));assert(promo.includes('Все свежие промокоды'));assert(promo.includes('CAT2026'));
 assert(promo.includes('https://t.me/demo_channel/7'));assert(promo.includes('Код · не проверен'));
 assert(!promo.includes('Одобрить'));assert(promo.includes('&lt;img onerror='));
 const projects=vm.runInContext("S.radarTab='projects'; radarBlock()",ctx);
 assert(projects.includes('Одобрить'));assert(!projects.includes('CAT2026'));
 console.log('Radar shows projects and promo codes in separate tabs with source and copy action.');
+
+vm.runInContext(`S.radarTab='promos'; S.promoQuery='PONSCAT'; S.promoSearch={query:'PONSCAT',checked:2,promos:[{code:'CATNICE',context:'PONSCAT',last_ts:1700000000,chans:1,source:'https://t.me/demo_channel/9'}]}`,ctx);
+const search=vm.runInContext('radarBlock()',ctx);
+assert(search.includes('CATNICE'));assert(!search.includes('CAT2026'));assert(search.includes('value="PONSCAT"'));
+assert(vm.runInContext("TABS.filter(([k])=>k!=='deals'||S.dealsEnabled).length",ctx)===5);
