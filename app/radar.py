@@ -359,7 +359,39 @@ def _daily_codes(text):
     return out
 
 
+PROMO_NETWORK_TIMEOUT = 25
+
+
+def _consume_search_task(task):
+    if not task.cancelled():
+        try:
+            task.exception()
+        except Exception:
+            pass
+
+
 async def search_promos(raw: str, limit: int = 30, *, public: bool = True, web: bool = True) -> dict:
+    """Отдаём готовые локальные находки сразу; сеть нужна только при пустом результате."""
+    local = await _search_promos(raw, limit, public=False, web=False)
+    if not public or local["promos"]:
+        return local
+    work = asyncio.create_task(_search_promos(raw, limit, public=True, web=web))
+    try:
+        done, _ = await asyncio.wait({work}, timeout=PROMO_NETWORK_TIMEOUT)
+        if work in done:
+            return work.result()
+        log.info("promo network search timed out; returning local result")
+        return {**local, "public_attempted": True, "network_timeout": True}
+    except Exception:
+        log.warning("promo network search failed; returning local result", exc_info=True)
+        return {**local, "public_attempted": True, "network_timeout": True}
+    finally:
+        if not work.done():
+            work.cancel()
+            work.add_done_callback(_consume_search_task)
+
+
+async def _search_promos(raw: str, limit: int = 30, *, public: bool = True, web: bool = True) -> dict:
     """Ищем свежие коды по запросу во всей базе, а не только в последних 30 находках."""
     from . import tgindex, userbot, webintel
     q, needles, rx = promo_query(raw)
@@ -369,24 +401,29 @@ async def search_promos(raw: str, limit: int = 30, *, public: bool = True, web: 
     web_task = asyncio.create_task(_web_promo_posts(q, needles)) if public and web else None
     searched_public = False
     web_pages = 0
-    if public and userbot.CLIENT:
-        searched_public = True
-        # Только публичные посты и только бесплатные запросы, без вступления в каналы.
-        term = _human_query(q, needles)
-        for marker in ("промокод", "code"):
+    try:
+        if public and userbot.CLIENT:
+            searched_public = True
+            # Только публичные посты и только бесплатные запросы, без вступления в каналы.
+            term = _human_query(q, needles)
+            for marker in ("промокод", "code"):
+                try:
+                    raw_msgs = await asyncio.wait_for(webintel._public_posts(userbot.CLIENT, f"{term} {marker}", free_only=True), 8)
+                    for text, links, username, mid, _cid, ts in raw_msgs:
+                        if username and re.fullmatch(r"[A-Za-z0-9_]{4,32}", username) and mid > 0:
+                            msgs.append({"text": text, "links": links, "url": f"https://t.me/{username}/{mid}", "chan": f"@{username}", "ts": ts})
+                except Exception:
+                    log.info("optional public promo search unavailable", exc_info=True)
+        if web_task:
             try:
-                raw_msgs = await asyncio.wait_for(webintel._public_posts(userbot.CLIENT, f"{term} {marker}", free_only=True), 8)
-                for text, links, username, mid, _cid, ts in raw_msgs:
-                    if username and re.fullmatch(r"[A-Za-z0-9_]{4,32}", username) and mid > 0:
-                        msgs.append({"text": text, "links": links, "url": f"https://t.me/{username}/{mid}", "chan": f"@{username}", "ts": ts})
+                web_rows, web_pages = await web_task
+                msgs.extend(web_rows)
             except Exception:
-                log.info("optional public promo search unavailable", exc_info=True)
-    if web_task:
-        try:
-            web_rows, web_pages = await web_task
-            msgs.extend(web_rows)
-        except Exception:
-            log.info("web promo search unavailable", exc_info=True)
+                log.info("web promo search unavailable", exc_info=True)
+    finally:
+        if web_task and not web_task.done():
+            web_task.cancel()
+            web_task.add_done_callback(_consume_search_task)
     found, seen = {}, set()
     checked = 0
     for row in sorted(msgs, key=lambda m: m.get("ts") or 0, reverse=True):
