@@ -643,6 +643,8 @@ async def cmd_promo(m: Message, command: CommandObject):
         await radar.collect_promos()
         rows = await radar.promo_list(15)
     if not rows:
+        if query and result.get("network_timeout"):
+            return await m.answer("В базе свежих кодов нет, а внешний поиск не успел ответить. Попробуй позже или добавь публичный канал через /watch.")
         return await m.answer(f"Свежих кодов не нашла. Совпавших постов: {result['checked']}, страниц публичных каналов проверено: {result.get('web_pages', 0)}. Это не значит, что кодов нет. Попробуй точную ссылку или название." if query else "Промокодов пока не нашла. Можно искать по приложению: /promo название")
     out = []
     for r in rows:
