@@ -2,6 +2,7 @@
 import asyncio
 import csv
 import io
+import ipaddress
 import re
 import time
 import zipfile
@@ -10,10 +11,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import blocklist, db, identity, ingest, monitor, services, tgindex, webintel
+from . import blocklist, db, identity, ingest, monitor, services, siteinfo, tgindex, webintel
 
 MAX_FILE = 2_000_000
 MAX_ROWS = 1000
+FINANCIAL_CATEGORIES = {"Банк": "banks", "Криптокарта": "crypto_cards"}
 FIELDS = {"Проект", "Дата поста", "Пост", "Раздел", "Ссылка"}
 POST = re.compile(r"https://(?:t\.me|telegram\.me)/([A-Za-z0-9_]{1,64})/(\d+)$", re.I)
 
@@ -21,6 +23,14 @@ POST = re.compile(r"https://(?:t\.me|telegram\.me)/([A-Za-z0-9_]{1,64})/(\d+)$",
 def _valid_url(url):
     try:
         p = urlsplit(url)
+        host = p.hostname or ""
+        if host.endswith((".local", ".localhost", ".internal", ".home.arpa")):
+            return False
+        try:
+            if not ipaddress.ip_address(host).is_global:
+                return False
+        except ValueError:
+            pass
         return (p.scheme in ("http", "https") and p.hostname and "." in p.hostname
                 and not p.username and not p.password and p.port in (None, 80, 443)
                 and not any(c.isspace() for c in url) and len(url) <= 1000
@@ -191,28 +201,38 @@ async def _add(row, result, admin_id, source_text=""):
         short = "Из поста: " + short
     else:
         short = "Из списка Notion; условия заработка требуют проверки."
-    category = category_hint if category_hint and category_hint != "other" else ("tgapps" if identity.telegram_target(url) else "other")
+    category = FINANCIAL_CATEGORIES.get(row["category"]) or (category_hint if category_hint and category_hint != "other" else ("tgapps" if identity.telegram_target(url) else "other"))
     description = ("По исходному посту (не подтверждено): " + body + "\n\n" if body else "")
     if row["source"]:
         description += f"Исходный пост: {row['source']}\n"
     if row["date"]:
         description += f"Дата поста в таблице: {row['date']}\n"
-    description += "Доступность страницы проверена. Реальные выплаты и условия вывода пока не подтверждены."
+    reachable = result["state"] == "reachable"
+    checked = "Публичная страница отвечает. Выплаты не подтверждены." if reachable else result["reason"]
+    if row["category"] in FINANCIAL_CATEGORIES:
+        checked += " Тарифы, страны, KYC, комиссии и условия бонуса требуют отдельной проверки."
+    description += checked
     now = int(time.time())
     pid = await db.run(
         """INSERT INTO projects(name, category, short_desc, description, url, status, submitted_by, created_at, online, last_check, checked, checked_at)
            VALUES(?,?,?,?,?,'pending',?,?,?,?,?,?)""",
-        (row["name"], category, short[:120], description, url, admin_id, now, 1, now,
-         "Публичная страница отвечает. Выплаты не подтверждены.", now),
+        (row["name"], category, short[:120], description, url, admin_id, now, 1 if reachable else None, now if reachable else None,
+         checked, now),
     )
     return pid
 
 
-async def review_queue():
-    """Only successfully checked, pending projects from the last Notion import."""
-    return await db.q("""SELECT p.*,n.post_date,n.source,n.reason,n.mentions FROM notion_review n
-                         JOIN projects p ON p.id=n.project_id WHERE p.status='pending'
-                         ORDER BY n.post_date DESC,p.id LIMIT 10""")
+async def review_queue(mode="all", limit=10):
+    """Manual review only. Cards are never silently filtered out for lack of fresh evidence."""
+    extra = {"all": "", "cards": " AND p.category IN ('banks','crypto_cards')",
+             "uncertain": " AND n.kind='manual'"}.get(mode, "")
+    sql = """SELECT p.*,n.post_date,n.source,n.reason,n.mentions,n.kind FROM notion_review n
+             JOIN projects p ON p.id=n.project_id WHERE p.status='pending' AND n.kind!='risk'""" + extra
+    sql += " ORDER BY CASE WHEN n.kind='ready' THEN 0 ELSE 1 END,n.post_date DESC,p.id"
+    if limit is not None:
+        sql += " LIMIT ?"
+        return await db.q(sql, (limit,))
+    return await db.q(sql)
 
 
 async def run(rows, admin_id, progress=None):
@@ -229,9 +249,6 @@ async def run(rows, admin_id, progress=None):
         seen.add(key)
         changed = await ingest.save_project_ref(row["url"])
         row = {**row, "ref_fixed": changed}
-        if row["category"] in ("Банк", "Криптокарта"):
-            results.append({**row, "state": "manual", "reason": "Банковский/карточный продукт; нужна отдельная проверка условий", "mentions": 0})
-            continue
         todo.append(row)
     if todo:
         sources = await _source_texts(todo)
@@ -248,33 +265,51 @@ async def run(rows, admin_id, progress=None):
                     matches = [p for p in await db.q("SELECT id,url,status FROM projects ORDER BY id")
                                if _match_key(p["url"]) == _match_key(row["url"])]
                     # Avoid reintroducing a rejected project or changing the status of a published card.
-                    if result["state"] == "reachable":
+                    if result["state"] in ("reachable", "uncertain"):
+                        audit_state = result["state"]
+                        financial = row["category"] in FINANCIAL_CATEGORIES
+                        kind = "manual" if financial or audit_state == "uncertain" else "ready"
+                        if financial:
+                            result["reason"] += "; тарифы, KYC, страны, комиссии и условия бонуса не проверены"
                         approved = next((p for p in matches if p["status"] == "approved"), None)
                         pending = next((p for p in matches if p["status"] == "pending"), None)
                         if approved:
+                            if financial:
+                                await db.run("UPDATE projects SET category=? WHERE id=? AND status='approved'",
+                                             (FINANCIAL_CATEGORIES[row["category"]], approved["id"]))
                             result.update(state="approved", pid=approved["id"])
                         elif pending:
                             result.update(state="pending_existing", pid=pending["id"])
                         elif matches:
                             result.update(state="rejected", pid=matches[0]["id"])
                         else:
-                            pid = await _add(row, result, admin_id, sources.get(row["source"], ""))
+                            # An unreachable private/non-resolving host cannot be offered as a clickable card.
+                            public = audit_state == "reachable" or identity.telegram_target(row["url"]) or await asyncio.to_thread(siteinfo._public_ip, urlsplit(row["url"]).hostname or "")
+                            pid = await _add(row, result, admin_id, sources.get(row["source"], "")) if public else None
                             if pid:
                                 result.update(state="pending", pid=pid)
                             else:
-                                result.update(state="uncertain", reason="Карточка появилась параллельно; повторить импорт")
+                                result.update(state="uncertain", reason=result["reason"] + "; не удалось подтвердить публичный адрес либо карточка появилась параллельно")
                         if result["state"] in ("pending", "pending_existing"):
-                            queue.append((result["pid"], row["date"], row["source"], result["reason"], result["mentions"]))
+                            if financial:
+                                await db.run("UPDATE projects SET category=? WHERE id=? AND status='pending'",
+                                             (FINANCIAL_CATEGORIES[row["category"]], result["pid"]))
+                            queue.append((result["pid"], row["date"], row["source"], result["reason"], result["mentions"], kind))
+                            if kind == "manual":
+                                result["state"] = "manual_pending"
                     elif matches:
                         result["pid"] = matches[0]["id"]
                         result["reason"] += "; статус существующей карточки не менялся"
+                        for match in matches:
+                            if match["status"] == "pending":
+                                queue.append((match["id"], row["date"], row["source"], result["reason"], result["mentions"], "risk"))
                     results.append({**row, **result})
                 if progress and (i == 0 or i + 12 >= len(todo) or (i + 12) % 60 == 0):
                     await progress(len(results), len(rows))
     # Replace review selection only after the complete import, never touch unrelated Radar cards.
     await db.run("DELETE FROM notion_review")
     for args in queue:
-        await db.run("INSERT INTO notion_review(project_id,post_date,source,reason,mentions) VALUES(?,?,?,?,?)", args)
+        await db.run("INSERT INTO notion_review(project_id,post_date,source,reason,mentions,kind) VALUES(?,?,?,?,?,?)", args)
     return sorted(results, key=lambda r: r["date"], reverse=True)
 
 
@@ -284,7 +319,7 @@ def report_csv(results):
     writer = csv.writer(out)
     writer.writerow(["Проект", "Дата поста", "Раздел", "Исходный пост", "Статус", "Причина", "Упоминаний", "Ссылки на отзывы из базы (не подтверждены)", "ID карточки", "Ссылок исправлено"])
     states = {"pending": "На модерации", "pending_existing": "На модерации (был в базе)",
-              "approved": "Уже опубликован", "rejected": "Ранее отклонён", "duplicate": "Дубль", "uncertain": "Активность неясна",
+              "manual_pending": "На ручной модерации (условия/актуальность неясны)", "approved": "Уже опубликован", "rejected": "Ранее отклонён", "duplicate": "Дубль", "uncertain": "Активность неясна",
               "risk": "Нужна проверка риска", "invalid": "Ошибка ссылки", "manual": "Отдельная проверка"}
     def safe(v):
         s = str(v)

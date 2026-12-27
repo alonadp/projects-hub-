@@ -104,7 +104,8 @@ CREATE TABLE IF NOT EXISTS claims(
 CREATE TABLE IF NOT EXISTS notion_review(
   project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
   post_date TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '',
-  reason TEXT NOT NULL DEFAULT '', mentions INTEGER NOT NULL DEFAULT 0
+  reason TEXT NOT NULL DEFAULT '', mentions INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL DEFAULT 'ready'
 );
 CREATE TABLE IF NOT EXISTS ref_rules(            -- твои реф-ссылки по сайтам
   key TEXT PRIMARY KEY,                           -- rollercoin.com | t.me/username
@@ -167,6 +168,7 @@ MIGRATIONS = {
                  ("ext_ts", "INTEGER NOT NULL DEFAULT 0"), ("scan_ts", "INTEGER NOT NULL DEFAULT 0"),
                  ("bl_info", "TEXT NOT NULL DEFAULT ''"),
                  ("geo", "TEXT NOT NULL DEFAULT ''")],          # '' не проверено | ua | world (Украина и другие)
+    "notion_review": [("kind", "TEXT NOT NULL DEFAULT 'ready'")],
     "proofs": [("sha", "TEXT NOT NULL DEFAULT ''")],
 }
 

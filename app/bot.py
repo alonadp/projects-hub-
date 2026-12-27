@@ -198,13 +198,17 @@ async def on_sos_words(m: Message):
 async def cmd_pendingnotion(m: Message):
     if not is_admin(m.from_user.id) or m.chat.type != "private":
         return
-    rows = await notion_import.review_queue()
+    mode = (m.text or "").partition(" ")[2].strip().lower()
+    mode = mode if mode in ("cards", "uncertain") else "all"
+    total = await notion_import.review_queue(mode, limit=None)
+    rows = total[:10]
     if not rows:
-        return await m.answer("Нет карточек Notion на утверждении. Проверь отчёт импорта.")
-    total = await db.q1("SELECT count(*) n FROM notion_review n JOIN projects p ON p.id=n.project_id WHERE p.status='pending'")
-    await m.answer(f"Notion: {total['n']} проектов на утверждении. Показываю до 10, сначала свежие.")
+        return await m.answer("В этой очереди карточек больше нет. /pendingnotion — все; /pendingnotion cards — банки и криптокарты; /pendingnotion uncertain — ручная проверка.")
+    await m.answer(f"Notion: {len(total)} проектов на утверждении. Показываю до 10.\n"
+                   "/pendingnotion cards — банки и криптокарты; /pendingnotion uncertain — ручная проверка.")
     for p in rows:
-        note = f"\n📅 Пост: {e(p['post_date'] or 'дата неизвестна')}\n🔎 {e(p['reason'])}"
+        warning = "\n⚠️ Нужна ручная проверка перед публикацией." if p["kind"] == "manual" else ""
+        note = f"\n📅 Пост: {e(p['post_date'] or 'дата неизвестна')}\n🔎 {e(p['reason'])}{warning}"
         if p["source"]:
             note += f'\n<a href="{e(p["source"])}">Исходный пост</a>'
         await m.answer(moderation_card(p, None) + note, reply_markup=moderation_kb(p["id"]), disable_web_page_preview=True)
@@ -214,7 +218,7 @@ async def cmd_pendingnotion(m: Message):
 async def cmd_pending(m: Message):
     if not is_admin(m.from_user.id):
         return
-    rows = await db.q("SELECT * FROM projects WHERE status='pending' ORDER BY id LIMIT 10")
+    rows = await db.q("SELECT * FROM projects WHERE status='pending' AND id NOT IN (SELECT project_id FROM notion_review) ORDER BY id LIMIT 10")
     if not rows:
         return await m.answer("Очередь модерации пуста ✨")
     for p in rows:
@@ -232,6 +236,9 @@ async def cb_moderate(c: CallbackQuery):
     if not p:
         return await c.answer("Проект не найден", show_alert=True)
     if action == "ap":
+        flag = await db.q1("SELECT kind FROM notion_review WHERE project_id=?", (pid,))
+        if flag and flag["kind"] == "risk":
+            return await c.answer("Есть сигналы риска. Сначала перепроверь проект.", show_alert=True)
         await approve_project(pid)
         verdict = "✅ Одобрено"
     else:
@@ -983,7 +990,7 @@ async def cmd_approveall(m: Message):
     """Опубликовать всю очередь одним нажатием."""
     if not is_admin(m.from_user.id):
         return
-    rows = await db.q("SELECT id FROM projects WHERE status='pending'")
+    rows = await db.q("SELECT id FROM projects WHERE status='pending' AND id NOT IN (SELECT project_id FROM notion_review)")
     for r in rows:
         await approve_project(r["id"])
     await m.answer(f"✅ Опубликовано: {len(rows)}")
@@ -1372,17 +1379,17 @@ async def on_notion_file(m: Message):
             return await m.answer("Проверка прервалась. Отправь тот же файл снова: уже созданные карточки не дублируются.")
         n = Counter(r["state"] for r in results)
         await m.answer_document(BufferedInputFile(notion_import.report_csv(results), filename="radar-notion-report.csv"),
-            caption=(f"Готово: {len(rows)} строк. На утверждении Notion: {n['pending']+n['pending_existing']} "
+            caption=(f"Готово: {len(rows)} строк. На утверждении Notion: {n['pending']+n['pending_existing']}; ручная проверка: {n['manual_pending']} "
                      f"(новых {n['pending']}); опубликованы ранее: {n['approved']}; дублей в файле: {n['duplicate']}; "
                      f"карточек с исправленными ссылками: {sum(r.get('ref_fixed',0) for r in results)}. "
                      f"Активность неясна: {n['uncertain']}; риск: {n['risk']}; ранее отклонено: {n['rejected']}; "
-                     f"отдельная проверка: {n['manual']}; ошибки: {n['invalid']}. "
-                     "Выплаты не подтверждены. Не публиковала автоматически. Только твои проекты: /pendingnotion."))
+                     f"ошибки: {n['invalid']}. "
+                     "Не публиковала автоматически. /pendingnotion — все; /pendingnotion cards — банки и криптокарты; /pendingnotion uncertain — ручная проверка."))
         try:
             await note.edit_text("Проверка завершена. Отчёт ниже.")
         except Exception:
             pass
-        if n["pending"] + n["pending_existing"]:
+        if n["pending"] + n["pending_existing"] + n["manual_pending"]:
             await cmd_pendingnotion(m)
 
 

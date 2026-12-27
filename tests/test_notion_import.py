@@ -62,6 +62,7 @@ class NotionRun(unittest.IsolatedAsyncioTestCase):
             ["Risk", "2026-12-23", "", "Сайт", "https://unsafe.example"],
             ["Unknown", "2026-12-22", "", "Сайт", "https://offline.example"],
             ["Bank", "2026-12-21", "", "Банк", "https://bank.example"],
+            ["Card", "2026-11-22", "", "Криптокарта", "https://t.me/cryptocard_bot?start=mine"],
         ]))
         async def probe(_client, target):
             if "offline" in target:
@@ -70,18 +71,24 @@ class NotionRun(unittest.IsolatedAsyncioTestCase):
         async def local_hit(host):
             return host if "unsafe" in host else None
         client_factory = httpx.AsyncClient
-        with patch("app.notion_import.monitor.probe", side_effect=probe), patch("app.notion_import.blocklist.local_hit", side_effect=local_hit), patch("app.notion_import.httpx.AsyncClient", side_effect=lambda: client_factory(transport=httpx.MockTransport(lambda req: httpx.Response(200)))):
+        with patch("app.notion_import.siteinfo._public_ip",return_value=True), patch("app.notion_import.monitor.probe", side_effect=probe), patch("app.notion_import.blocklist.local_hit", side_effect=local_hit), patch("app.notion_import.httpx.AsyncClient", side_effect=lambda: client_factory(transport=httpx.MockTransport(lambda req: httpx.Response(200)))):
             result = await notion_import.run(rows, 10)
             self.assertEqual({r["name"]: r["state"] for r in result},
-                             {"Good": "pending", "Duplicate": "duplicate", "Risk": "risk", "Unknown": "uncertain", "Bank": "manual"})
+                             {"Good": "pending", "Duplicate": "duplicate", "Risk": "risk", "Unknown": "manual_pending", "Bank": "manual_pending", "Card": "manual_pending"})
             again = await notion_import.run(rows, 10)
         saved = await db.q("SELECT * FROM projects")
-        self.assertEqual(len(saved), 1)
-        self.assertEqual(saved[0]["status"], "pending")
-        self.assertEqual(saved[0]["verified"], 0)
-        self.assertEqual(saved[0]["checked"], "Публичная страница отвечает. Выплаты не подтверждены.")
-        self.assertEqual(saved[0]["url"], "https://t.me/demo_bot?start=myref")
-        self.assertEqual((await db.q1("SELECT link FROM ref_rules"))["link"], saved[0]["url"])
+        self.assertEqual(len(saved), 4)
+        by_name = {x["name"]:x for x in saved}
+        self.assertTrue(all(x["status"] == "pending" and x["verified"] == 0 for x in saved))
+        self.assertEqual(by_name["Good"]["checked"], "Публичная страница отвечает. Выплаты не подтверждены.")
+        self.assertEqual(by_name["Good"]["url"], "https://t.me/demo_bot?start=myref")
+        self.assertIsNone(by_name["Unknown"]["online"])
+        self.assertEqual(by_name["Bank"]["category"],"banks")
+        self.assertEqual(by_name["Card"]["category"],"crypto_cards")
+        self.assertEqual(by_name["Card"]["url"],"https://t.me/cryptocard_bot?start=mine")
+        self.assertEqual({x["name"] for x in await notion_import.review_queue("cards")},{"Bank","Card"})
+        self.assertEqual({x["name"] for x in await notion_import.review_queue("uncertain")},{"Bank","Card","Unknown"})
+        self.assertEqual((await db.q1("SELECT link FROM ref_rules WHERE key='t.me/demo_bot'"))["link"], by_name["Good"]["url"])
         self.assertEqual(next(r for r in again if r["name"] == "Good")["state"], "pending_existing")
 
     async def test_reimport_replaces_existing_links_and_rules_without_publishing(self):
