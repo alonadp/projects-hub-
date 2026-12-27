@@ -1,5 +1,6 @@
 import os
 import tempfile
+import asyncio
 import time
 import unittest
 from unittest.mock import patch, AsyncMock
@@ -116,3 +117,25 @@ class PromoStore(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r["promos"][0]["source"], "https://t.me/demo_channel/99")
             self.assertEqual(r["web_pages"], 1)
             self.assertTrue(all(c.args[0].startswith("https://t.me/s/") for c in fetch.await_args_list))
+
+    async def test_local_codes_do_not_wait_for_network(self):
+        now = int(time.time())
+        text = "Gift Kombat gift code: CATLOCAL-115631 https://t.me/gift_kombat_bot"
+        await db.run("INSERT INTO tg_index(username,mid,ts,text,links,blob) VALUES(?,?,?,?,?,?)",
+                     ("demo_channel", 100, now, text, "", text.lower()))
+        with patch("app.radar._web_promo_posts", new_callable=AsyncMock) as web, patch("app.userbot.CLIENT", object()), patch("app.webintel._public_posts", new_callable=AsyncMock) as public:
+            r = await radar.search_promos("Gift Kombat")
+            self.assertEqual([x["code"] for x in r["promos"]], ["CATLOCAL-115631"])
+            web.assert_not_awaited()
+            public.assert_not_awaited()
+
+    async def test_network_degrades_gracefully_at_deadline(self):
+        local = {"query":"Nothing", "checked":0,"promos":[],"public_attempted":False,"web_pages":0}
+        async def slow(raw, limit, *, public, web):
+            if not public:
+                return local
+            await asyncio.sleep(30)
+        with patch("app.radar._search_promos", side_effect=slow), patch.object(radar,"PROMO_NETWORK_TIMEOUT",0.02):
+            r = await asyncio.wait_for(radar.search_promos("Nothing"),timeout=1.0)
+            self.assertEqual(r["promos"], [])
+            self.assertTrue(r["network_timeout"])
