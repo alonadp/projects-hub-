@@ -194,6 +194,22 @@ async def on_sos_words(m: Message):
     await m.answer(SOS_TEXT, disable_web_page_preview=True)
 
 
+@router.message(Command("pendingnotion"))
+async def cmd_pendingnotion(m: Message):
+    if not is_admin(m.from_user.id) or m.chat.type != "private":
+        return
+    rows = await notion_import.review_queue()
+    if not rows:
+        return await m.answer("Нет карточек Notion на утверждении. Проверь отчёт импорта.")
+    total = await db.q1("SELECT count(*) n FROM notion_review n JOIN projects p ON p.id=n.project_id WHERE p.status='pending'")
+    await m.answer(f"Notion: {total['n']} проектов на утверждении. Показываю до 10, сначала свежие.")
+    for p in rows:
+        note = f"\n📅 Пост: {e(p['post_date'] or 'дата неизвестна')}\n🔎 {e(p['reason'])}"
+        if p["source"]:
+            note += f'\n<a href="{e(p["source"])}">Исходный пост</a>'
+        await m.answer(moderation_card(p, None) + note, reply_markup=moderation_kb(p["id"]), disable_web_page_preview=True)
+
+
 @router.message(Command("pending"))
 async def cmd_pending(m: Message):
     if not is_admin(m.from_user.id):
@@ -1356,14 +1372,18 @@ async def on_notion_file(m: Message):
             return await m.answer("Проверка прервалась. Отправь тот же файл снова: уже созданные карточки не дублируются.")
         n = Counter(r["state"] for r in results)
         await m.answer_document(BufferedInputFile(notion_import.report_csv(results), filename="radar-notion-report.csv"),
-            caption=(f"Готово: {len(rows)} строк. На модерации: {n['pending']}; дублей: {n['duplicate']}; "
-                     f"ссылок исправлено: {n['ref_updated']}; доступность неясна: {n['uncertain']}; сигналы риска: {n['risk']}; "
+            caption=(f"Готово: {len(rows)} строк. На утверждении Notion: {n['pending']+n['pending_existing']} "
+                     f"(новых {n['pending']}); опубликованы ранее: {n['approved']}; дублей в файле: {n['duplicate']}; "
+                     f"карточек с исправленными ссылками: {sum(r.get('ref_fixed',0) for r in results)}. "
+                     f"Активность неясна: {n['uncertain']}; риск: {n['risk']}; ранее отклонено: {n['rejected']}; "
                      f"отдельная проверка: {n['manual']}; ошибки: {n['invalid']}. "
-                     "Не публиковала автоматически. Выплаты не подтверждены; смотри /pending и проверяй карточки отдельно."))
+                     "Выплаты не подтверждены. Не публиковала автоматически. Только твои проекты: /pendingnotion."))
         try:
             await note.edit_text("Проверка завершена. Отчёт ниже.")
         except Exception:
             pass
+        if n["pending"] + n["pending_existing"]:
+            await cmd_pendingnotion(m)
 
 
 @router.message((F.text | F.caption) & (F.chat.type == "private"))

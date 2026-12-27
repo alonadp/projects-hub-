@@ -101,6 +101,11 @@ CREATE TABLE IF NOT EXISTS claims(
   status TEXT NOT NULL DEFAULT 'pending', ts INTEGER NOT NULL,
   PRIMARY KEY(project_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS notion_review(
+  project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  post_date TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '', mentions INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS ref_rules(            -- твои реф-ссылки по сайтам
   key TEXT PRIMARY KEY,                           -- rollercoin.com | t.me/username
   link TEXT NOT NULL
