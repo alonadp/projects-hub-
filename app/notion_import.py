@@ -1,0 +1,265 @@
+"""Private admin import of Notion's project table. No paid searches, no automatic publishing."""
+import asyncio
+import csv
+import io
+import re
+import time
+import zipfile
+from datetime import datetime
+from urllib.parse import urlsplit
+
+import httpx
+
+from . import blocklist, db, identity, ingest, monitor, services, tgindex, webintel
+
+MAX_FILE = 2_000_000
+MAX_ROWS = 1000
+FIELDS = {"Проект", "Дата поста", "Пост", "Раздел", "Ссылка"}
+POST = re.compile(r"https://(?:t\.me|telegram\.me)/([A-Za-z0-9_]{1,64})/(\d+)$", re.I)
+
+
+def _valid_url(url):
+    try:
+        p = urlsplit(url)
+        return (p.scheme in ("http", "https") and p.hostname and "." in p.hostname
+                and not p.username and not p.password and p.port in (None, 80, 443)
+                and not any(c.isspace() for c in url) and len(url) <= 1000
+                and (p.hostname.lower() not in ("t.me", "telegram.me") or bool(identity.telegram_target(url))))
+    except ValueError:
+        return False
+
+
+def _date(raw):
+    for fmt in ("%B %d, %Y", "%Y-%m-%d", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(raw, fmt).date().isoformat()
+        except ValueError:
+            pass
+    return ""
+
+
+def parse_export(raw):
+    """Read the all-rows CSV when Notion includes both current-view and full files."""
+    if len(raw) > MAX_FILE:
+        raise ValueError("Файл больше 2 МБ")
+    if zipfile.is_zipfile(io.BytesIO(raw)):
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            candidates = [i for i in z.infolist() if i.filename.lower().endswith(".csv") and not i.is_dir()]
+            if not candidates:
+                raise ValueError("В ZIP нет таблицы CSV")
+            if len(candidates) > 20 or sum(i.file_size for i in candidates) > MAX_FILE:
+                raise ValueError("Слишком большой экспорт; выгрузи только таблицу")
+            csvdata = None
+            for i in sorted(candidates, key=lambda i: (not i.filename.lower().endswith("_all.csv"), i.filename)):
+                with z.open(i) as f:
+                    data = f.read(MAX_FILE + 1)
+                if len(data) > MAX_FILE:
+                    raise ValueError("Таблица слишком большая")
+                try:
+                    decoder = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+                    if FIELDS <= set(decoder.fieldnames or []):
+                        csvdata = data
+                        break
+                except UnicodeError:
+                    continue
+            if csvdata is None:
+                raise ValueError("В ZIP не найдена таблица проектов")
+            raw = csvdata
+    try:
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+        if not FIELDS <= set(reader.fieldnames or []):
+            raise ValueError("Нужны столбцы: Проект, Дата поста, Пост, Раздел, Ссылка")
+        rows = []
+        for i, r in enumerate(reader):
+            if i >= MAX_ROWS:
+                raise ValueError("До 1000 строк за один импорт")
+            name = (r.get("Проект") or "").strip()[:80]
+            url = (r.get("Ссылка") or "").strip()
+            source = (r.get("Пост") or "").strip()
+            rows.append({
+                "name": name, "url": url, "category": (r.get("Раздел") or "").strip()[:30],
+                "date": _date((r.get("Дата поста") or "").strip()),
+                "source": source if POST.fullmatch(source) else "",
+                "valid": bool(name and _valid_url(url)),
+            })
+    except (UnicodeError, csv.Error) as exc:
+        raise ValueError("Не удалось прочитать CSV в UTF-8") from exc
+    if not rows:
+        raise ValueError("В таблице нет проектов")
+    return sorted(rows, key=lambda r: r["date"], reverse=True)
+
+
+def _match_key(url):
+    # Normalize Telegram handles/mini-app paths and known referral parameters.
+    try:
+        return ingest.dup_key(url)
+    except (ValueError, TypeError, AttributeError):
+        return url or ""
+
+
+def _target(url):
+    tg = identity.telegram_target(url)
+    if tg:
+        return "https://" + tg, tg
+    clean, _ = ingest.strip_ref(url)
+    return clean, (urlsplit(clean).hostname or "").lower().removeprefix("www.")
+
+
+async def _audit(client, row):
+    target, subject = _target(row["url"])
+    # Website domain blocklist is local. We deliberately do not call paid API services.
+    if not identity.telegram_target(target) and await blocklist.local_hit(urlsplit(target).hostname or ""):
+        return {"state": "risk", "reason": "Домен в локальном списке фишинга", "mentions": 0}
+    try:
+        ok, _, code = await asyncio.wait_for(monitor.probe(client, target), 18)
+    except asyncio.TimeoutError:
+        ok, code = False, None
+    # 401/403/429 can be anti-bot protection; not proof the project works.
+    if not ok or code is None or code >= 400:
+        return {"state": "uncertain", "reason": f"Нет подтверждения доступности ({code or 'таймаут/ошибка'}); повторить вручную", "mentions": 0}
+    # Existing index: exact target avoids risky substring/short project name matches.
+    needles = [subject] if subject.startswith("t.me/") else [subject]
+    if subject.startswith("t.me/") and "/" not in subject.removeprefix("t.me/"):
+        needles.append("@" + subject.removeprefix("t.me/"))
+    msgs = await tgindex.search(needles, limit=150)
+    # The owner's own source channel/post is evidence of a listing, not independent reviews.
+    owner = POST.fullmatch(row["source"])
+    if owner:
+        msgs = [m for m in msgs if m.get("chan", "").casefold() != ("@" + owner.group(1)).casefold()]
+    report = webintel.classify_posts(msgs, needles)
+    sources = " | ".join(s["url"] for s in report["sources"]
+                         if s["tone"] in ("neg", "mixed", "pos") and POST.fullmatch(s["url"]))
+    if report["neg30"] or report["neg"] >= 2 or report["scheme"]:
+        return {"state": "risk", "reason": "Есть тревожные упоминания в базе каналов; нужна отдельная проверка", "mentions": report["found"], "evidence": sources}
+    return {"state": "reachable", "reason": "Публичная страница отвечает; независимые выплаты не подтверждены", "mentions": report["found"], "evidence": sources}
+
+
+async def _source_texts(rows):
+    """Read exact public source posts, using the existing index first and Telethon in small batches."""
+    from . import userbot
+    missing = {}
+    texts = {}
+    for row in rows:
+        m = POST.fullmatch(row["source"])
+        if not m:
+            continue
+        user, mid = m.group(1).lower(), int(m.group(2))
+        source = await db.q1("SELECT text FROM tg_index WHERE username=? AND mid=?", (user, mid))
+        if source and source["text"]:
+            texts[row["source"]] = source["text"]
+        else:
+            missing.setdefault(user, {})[mid] = row["source"]
+    client = userbot.CLIENT
+    if client:
+        for user, ids in list(missing.items())[:10]:
+            keys = list(ids)
+            for i in range(0, len(keys), 100):
+                try:
+                    posts = await asyncio.wait_for(client.get_messages(user, ids=keys[i:i+100]), 20)
+                    for msg in posts:
+                        if msg and getattr(msg, "message", None) and msg.id in ids:
+                            texts[ids[msg.id]] = msg.message
+                except Exception:
+                    # Missing/inaccessible posts stay unknown; we never join the channel.
+                    break
+                await asyncio.sleep(0.5)
+    return texts
+
+
+def _source_description(raw, url):
+    if not raw:
+        return "", "", ""
+    parsed = ingest.heuristic_parse(raw, [url]) or {}
+    short = " ".join(services.hide_links(parsed.get("short_desc") or raw).split())
+    body = " ".join(services.hide_links(parsed.get("description") or raw).split())
+    return short[:100], body[:600], parsed.get("category", "")
+
+
+async def _add(row, result, admin_id, source_text=""):
+    url = row["url"]
+    key = _match_key(url)
+    # Re-check at insertion to avoid duplicate rows if another import/radar ran meanwhile.
+    have = await db.q("SELECT url FROM projects")
+    if key in {_match_key(p["url"]) for p in have}:
+        return None
+    short, body, category_hint = _source_description(source_text, url)
+    if short:
+        short = "Из поста: " + short
+    else:
+        short = "Из списка Notion; условия заработка требуют проверки."
+    category = category_hint if category_hint and category_hint != "other" else ("tgapps" if identity.telegram_target(url) else "other")
+    description = ("По исходному посту (не подтверждено): " + body + "\n\n" if body else "")
+    if row["source"]:
+        description += f"Исходный пост: {row['source']}\n"
+    if row["date"]:
+        description += f"Дата поста в таблице: {row['date']}\n"
+    description += "Доступность страницы проверена. Реальные выплаты и условия вывода пока не подтверждены."
+    now = int(time.time())
+    pid = await db.run(
+        """INSERT INTO projects(name, category, short_desc, description, url, status, submitted_by, created_at, online, last_check, checked, checked_at)
+           VALUES(?,?,?,?,?,'pending',?,?,?,?,?,?)""",
+        (row["name"], category, short[:120], description, url, admin_id, now, 1, now,
+         "Публичная страница отвечает. Выплаты не подтверждены.", now),
+    )
+    # Preserve the exact owner-supplied referral link; don't overwrite existing rules.
+    await db.run("INSERT OR IGNORE INTO ref_rules(key,link) VALUES(?,?)", (ingest.rule_key(url), url))
+    return pid
+
+
+async def run(rows, admin_id, progress=None):
+    """Audit all rows; only reachable, non-flagged entries become pending cards."""
+    have = {_match_key(p["url"]) for p in await db.q("SELECT url FROM projects")}
+    seen = set()
+    results = []
+    todo = []
+    for row in rows:
+        if not row["valid"]:
+            results.append({**row, "state": "invalid", "reason": "Некорректное название или ссылка", "mentions": 0})
+            continue
+        key = _match_key(row["url"])
+        if key in have or key in seen:
+            results.append({**row, "state": "duplicate", "reason": "Уже есть в базе или таблице", "mentions": 0})
+            continue
+        seen.add(key)
+        # Financial/referral offers need a different review from earning mini-apps.
+        if row["category"] in ("Банк", "Криптокарта"):
+            results.append({**row, "state": "manual", "reason": "Банковский/карточный продукт; нужна отдельная проверка условий", "mentions": 0})
+            continue
+        todo.append(row)
+    sources = await _source_texts(todo)
+    sem = asyncio.Semaphore(4)
+    async with httpx.AsyncClient() as client:
+        async def guarded(row):
+            async with sem:
+                try:
+                    return row, await _audit(client, row)
+                except Exception:
+                    return row, {"state": "uncertain", "reason": "Ошибка проверки; повторить вручную", "mentions": 0}
+        for i in range(0, len(todo), 12):
+            for row, result in await asyncio.gather(*(guarded(r) for r in todo[i:i+12])):
+                if result["state"] == "reachable":
+                    pid = await _add(row, result, admin_id, sources.get(row["source"], ""))
+                    if pid:
+                        result.update(state="pending", pid=pid)
+                    else:
+                        result.update(state="duplicate", reason="Уже появилась карточка; не перезаписываем")
+                results.append({**row, **result})
+            if progress and (i == 0 or i + 12 >= len(todo) or (i + 12) % 60 == 0):
+                await progress(len(results), len(rows))
+    return sorted(results, key=lambda r: r["date"], reverse=True)
+
+
+def report_csv(results):
+    """Private review file. Escape Excel formula prefixes in untrusted cells."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Проект", "Дата поста", "Раздел", "Исходный пост", "Статус", "Причина", "Упоминаний", "Ссылки на отзывы из базы (не подтверждены)", "ID карточки"])
+    states = {"pending": "На модерации", "duplicate": "Дубль", "uncertain": "Активность неясна",
+              "risk": "Нужна проверка риска", "invalid": "Ошибка ссылки", "manual": "Отдельная проверка"}
+    def safe(v):
+        s = str(v)
+        return "'" + s if s.lstrip().startswith(("=", "+", "-", "@")) else s
+    for r in results:
+        writer.writerow([safe(v) for v in (r["name"], r["date"], r["category"], r["source"], states[r["state"]],
+                                            r["reason"], r.get("mentions", 0), r.get("evidence", ""), r.get("pid", ""))])
+    return out.getvalue().encode("utf-8-sig")
