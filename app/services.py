@@ -3,7 +3,7 @@ import re
 import statistics
 import time
 
-from . import db, risk, webintel
+from . import db, risk, terms, webintel
 
 BASE = """
 SELECT p.*,
@@ -48,7 +48,7 @@ def trust_score(up, down, paid, unpaid, scam, uptime, online, proofs=0, ext=None
     return score, level, flag
 
 
-def _auto_facts(r: dict, site: dict | None) -> dict:
+def _auto_facts(r: dict, site: dict | None, conditions: dict | None = None) -> dict:
     """Если вручную не заполнено: берём из описания проекта и из разбора сайта (только то, что там прямо сказано)."""
     from .ingest import post_facts
     f = post_facts(f"{r['short_desc']} {r['description']}")
@@ -58,6 +58,8 @@ def _auto_facts(r: dict, site: dict | None) -> dict:
     inv = (site or {}).get("needs_investment") if site else None
     if not f.get("invest") and inv is not None:
         f["invest"] = "small" if inv else "none"
+    if (conditions or {}).get("investment") in ("mixed", "deposit", "required") and f.get("invest") == "none":
+        f.pop("invest")
     return f
 
 
@@ -72,6 +74,7 @@ def enrich(r: dict, uid: int) -> dict:
     )
     now = int(time.time())
     site = _site(r.get("site_info"))
+    conditions = terms.inspect(site, (ext or {}).get("web"))
     try:
         bl = json.loads(r["bl_info"]) if r.get("bl_info") else None
     except ValueError:
@@ -83,7 +86,7 @@ def enrich(r: dict, uid: int) -> dict:
     if bl and bl.get("hit"):  # в чёрном списке фишинга: доверие не выше 20
         score, level, flag = min(score, 20), "bad", True
     return {
-        "site": site, "ext": ext, "blocklist": bl if bl and bl.get("hit") else None,
+        "site": site, "ext": ext, "terms": conditions, "blocklist": bl if bl and bl.get("hit") else None,
         "risk": rk, "domain_created": r["domain_created"],
         "domain": risk.domain_info(r["url"], r["domain_created"], now), "ssl_state": r["ssl_state"],
         "id": r["id"], "name": r["name"], "category": r["category"],
@@ -99,7 +102,7 @@ def enrich(r: dict, uid: int) -> dict:
         "trust": score, "level": level, "flag": flag,
         "mine": r["submitted_by"] == uid,
         "verified": bool(r["verified"]), "proofs": r["proofs"],
-        "min_out": r["min_out"] or _auto_facts(r, site).get("min_out", ""), "invest": r["invest"] or _auto_facts(r, site).get("invest", ""), "difficulty": r["difficulty"], "pay_speed": r["pay_speed"],
+        "min_out": r["min_out"] or _auto_facts(r, site, conditions).get("min_out", ""), "invest": r["invest"] or _auto_facts(r, site, conditions).get("invest", ""), "difficulty": r["difficulty"], "pay_speed": r["pay_speed"],
         "checked": r["checked"], "checked_at": r["checked_at"], "geo": r["geo"],
         "featured": r["featured_until"] > now, "featured_until": r["featured_until"],
         "has_owner": bool(r["owner_id"]), "is_owner": bool(r["owner_id"]) and r["owner_id"] == uid,
@@ -120,7 +123,7 @@ def _site(raw) -> dict | None:
     except ValueError:
         return None
     return d if d and (d.get("page") or d.get("min_withdrawal") or d.get("withdraw_methods") or d.get("how") or d.get("claimed_income")
-                       or d.get("fee_percent") is not None or d.get("needs_investment") is not None) else None
+                       or d.get("investment_details") or d.get("fee_percent") is not None or d.get("needs_investment") is not None) else None
 
 
 async def earn_stats(pid: int, uid: int) -> dict:

@@ -632,13 +632,13 @@ async def cmd_promo(m: Message):
         return
     from . import radar
     await radar.collect_promos()
-    rows = await db.q("SELECT code, service, url, context, chans, last_ts FROM promo_codes ORDER BY chans DESC, last_ts DESC LIMIT 15")
+    rows = await radar.promo_list(15)
     if not rows:
         return await m.answer("Промокодов пока не нашла. Они появляются, когда в каналах из базы пишут «промокод …».")
     out = []
     for r in rows:
         age = max(0, (int(time.time()) - r["last_ts"]) // 86400)
-        out.append(f"<code>{e(r['code'])}</code> · {e(r['service'] or 'сервис не указан')} · каналов {r['chans']}, {age} дн. назад\n<i>{e(r['context'])}</i>")
+        out.append(f"<code>{e(r['code'])}</code> · {e(r['service'] or 'сервис не определён')} · каналов {r['chans']}, {age} дн. назад\n<i>{e(r['context'])}</i>\n<a href=\"{e(r['source'], quote=True)}\">Исходный пост</a>")
     await m.answer("🎟 Промокоды (проверь перед публикацией, они из чужих постов):\n\n" + "\n\n".join(out), disable_web_page_preview=True)
 
 
