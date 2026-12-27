@@ -53,6 +53,8 @@ CATEGORIES = [
     ("bots", "Боты", "🤖"),
     ("tasks", "Задания и опросы", "✅"),
     ("games", "Игры", "🕹"),
+    ("banks", "Банки", "🏦"),
+    ("crypto_cards", "Криптокарты", "💳"),
     ("other", "Другое", "✨"),
 ]
 CATEGORY_KEYS = {c[0] for c in CATEGORIES}
