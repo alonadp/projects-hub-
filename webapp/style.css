@@ -17,7 +17,7 @@
 
 :root{
   --bg:#08090d; --s1:#14161d; --s2:#1e212b; --line:rgba(255,255,255,.08);
-  --txt:#f3f5ee; --mut:#8b8f9c; --accent:#f5d32c; --accent2:#e2bf14; --teal:#f5d32c;
+  --txt:#f3f5ee; --mut:#8b8f9c; --accent:#b8ff3c; --accent2:#a1e82c; --teal:#b8ff3c;
   --good:#c9f26b; --mid:#ff9f45; --bad:#ff6b5e; --on-accent:#0a0a0a;
   --display:'Unbounded','Manrope',-apple-system,Roboto,sans-serif;
 }
@@ -341,11 +341,51 @@ i{font-style:normal}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
 .tile,.chk{transition:transform .12s}.tile:active,.chk:active{transform:scale(.96)}
 .scope{position:relative;width:150px;height:150px;margin:8px auto 14px;border-radius:50%;overflow:hidden;
-  background:repeating-radial-gradient(circle,transparent 0 24px,rgba(245,211,44,.22) 24px 25px),#0d0f14;box-shadow:inset 0 0 0 1px rgba(245,211,44,.4)}
-.scope i{position:absolute;inset:0;border-radius:50%;background:conic-gradient(transparent 0 270deg,rgba(245,211,44,.55) 360deg);animation:spin360 2s linear infinite}
+  background:repeating-radial-gradient(circle,transparent 0 24px,rgba(184,255,60,.22) 24px 25px),#0d0f14;box-shadow:inset 0 0 0 1px rgba(184,255,60,.4)}
+.scope i{position:absolute;inset:0;border-radius:50%;background:conic-gradient(transparent 0 270deg,rgba(184,255,60,.55) 360deg);animation:spin360 2s linear infinite}
 .scope b{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--accent);opacity:0;animation:blip 2s ease-out infinite}
 .scope b:nth-of-type(1){left:100px;top:40px;animation-delay:.3s}.scope b:nth-of-type(2){left:46px;top:104px;animation-delay:1.25s}.scope b:nth-of-type(3){left:38px;top:42px;animation-delay:1.7s}
-@keyframes blip{0%{opacity:1;box-shadow:0 0 0 0 rgba(245,211,44,.7)}70%{opacity:.25;box-shadow:0 0 0 12px rgba(245,211,44,0)}100%{opacity:0}}
+@keyframes blip{0%{opacity:1;box-shadow:0 0 0 0 rgba(184,255,60,.7)}70%{opacity:.25;box-shadow:0 0 0 12px rgba(184,255,60,0)}100%{opacity:0}}
 .scanwait{text-align:center}
 .extchecks{margin:12px 0}.extchecks b{display:block;margin-bottom:8px}.extchecks .btn{background:var(--s2);margin-top:6px}
 @media (prefers-reduced-motion:reduce){.radar,.scope i,.scope b,.tiles.in .tile{animation:none}}
+
+/* Radarapps: editorial brand, social catalog first, compact scam-check. */
+.brandbar{display:flex;align-items:center;justify-content:space-between;margin:8px 0 18px}
+.brandmark{font:800 19px/1 var(--display);display:flex;gap:7px;align-items:center}
+.brandmark .ic{color:var(--accent)}
+.brandintro h1{font:800 clamp(25px,7.4vw,38px)/1.15 var(--display);letter-spacing:-.035em;margin:0}
+.brandintro p{font-size:13px;color:var(--mut);margin:8px 0 16px}
+.checkhero{border:1px solid var(--line);border-radius:18px;background:var(--s1);padding:12px;margin:0 0 10px;overflow:hidden}
+.checkherotop{display:flex;align-items:center;justify-content:space-between;min-height:92px;gap:8px}
+.checkherotop img{width:44%;max-width:180px;height:auto;object-fit:contain;filter:none}
+.checktitle{font:800 clamp(25px,7vw,39px)/.95 var(--display);color:var(--accent);letter-spacing:-.035em}
+.checkherotop p{font-size:11.5px;margin:7px 0;color:var(--mut)}
+.quickcheck{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-top:7px}
+.quickcheck input{width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:11px;font-size:13px}
+.quickcheck button{font:700 12px/1 var(--display);padding:0 10px;letter-spacing:0}
+.liveentry{display:flex;align-items:center;gap:11px;width:100%;background:var(--s1);padding:12px;border:1px solid var(--line);border-radius:14px;text-align:left;margin:0 0 17px}
+.liveentry b,.liveentry small{display:block}.liveentry b{color:var(--accent);font:700 13px var(--display)}.liveentry small{color:var(--mut);font-size:12px;margin-top:3px}.liveentry>i{margin-left:auto;color:var(--accent)}
+.radarmini{width:35px;height:35px;flex:none;border:1px solid var(--accent);border-radius:50%;background:repeating-radial-gradient(circle,transparent 0 5px,#b8ff3c55 6px 7px),conic-gradient(transparent 0 75%,#b8ff3c66 100%)}
+.homeheading{display:flex;align-items:center;justify-content:space-between;margin:16px 0 9px;gap:7px}
+.homeheading h2,.homeheading h3{margin:0;font:700 19px var(--display);letter-spacing:-.02em}
+.homeheading h3{font-size:15px}.homeheading .ownlink{margin:0;font-size:12px;text-align:right;flex:none}
+.homechips .chip{white-space:nowrap}.homechips small{color:var(--mut)}
+.sosbottom{margin-top:12px;color:var(--mid)}
+.livemap{position:relative;aspect-ratio:1;max-height:440px;margin:12px auto 10px;max-width:440px;border:1px solid #b8ff3c45;border-radius:50%;overflow:hidden;background:linear-gradient(0deg,transparent 49.7%,#b8ff3c28 50%,transparent 50.3%),linear-gradient(90deg,transparent 49.7%,#b8ff3c28 50%,transparent 50.3%),repeating-radial-gradient(circle,transparent 0 10%,#b8ff3c24 10.4% 10.7%,transparent 11.2% 19.9%),var(--s1)}
+.mapcenter{position:absolute;top:50%;left:50%;width:5px;height:5px;border-radius:50%;background:var(--accent);transform:translate(-50%,-50%);pointer-events:none}
+.signalpoint{position:absolute;height:22px;width:22px;transform:translate(-50%,-50%);border:4px solid var(--bg);border-radius:50%;box-shadow:0 0 0 1px currentColor;z-index:1}
+.signalpoint.proof,.signalbadge.proof{color:var(--accent);background:var(--accent)}
+.signalpoint.stale,.signalbadge.stale{color:var(--mid);background:var(--mid)}
+.signalpoint.alert,.signalbadge.alert{color:var(--bad);background:var(--bad)}
+.signalbadge{display:inline-block;flex:none;width:9px;height:9px;border-radius:50%}
+.radarlegend{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;font-size:11px;color:var(--mut);margin:6px 0 16px}
+.radarlegend span{display:flex;gap:5px;align-items:center}
+.signalcard{background:var(--s1);border:1px solid var(--line);padding:12px;border-radius:14px;margin:8px 0}
+.signalopen{display:flex;align-items:center;text-align:left;gap:10px;width:100%}.signalopen>span{margin-left:auto;color:var(--accent)}
+.signalopen small,.signalnote small{display:block;font-size:12px;color:var(--mut);margin-top:4px}
+.signalnote{margin-top:10px;padding:10px;border-radius:8px;background:var(--s2);font-size:12.5px;overflow-wrap:anywhere}
+.signalnote b{font-size:12px;color:var(--mut)}
+.signalactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.project-signal{margin:10px 0}.project-signal button{flex:1;min-width:115px;font-size:12px;padding:0 8px}
+.cardproof{display:block;color:var(--mut);font-size:10.5px;margin:1px 0 2px}

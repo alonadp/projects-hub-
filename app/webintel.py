@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config, db
+from . import config, db, identity
 
 log = logging.getLogger("webintel")
 TTL = 14 * 86400
@@ -31,9 +31,32 @@ def _host(u: str) -> str:
     p = urlsplit(u)
     h = p.netloc.lower().removeprefix("www.")
     if h in ("t.me", "telegram.me"):
-        seg = p.path.strip("/").split("/")[0].lower()
-        return f"t.me/{seg}" if seg else "t.me"
+        return identity.telegram_target(u) or "t.me"
     return h
+
+
+def source_bucket(url: str) -> str:
+    """Conservative independence: multiple pages from one publisher count once."""
+    from .risk import registrable
+    try:
+        p = urlsplit(url)
+        h = p.hostname
+    except ValueError:
+        return ""
+    if p.scheme not in ("http", "https") or not h:
+        return ""
+    h = h.lower()
+    if h in ("t.me", "telegram.me"):
+        parts = p.path.strip("/").split("/")
+        if parts and parts[0] == "s":
+            parts = parts[1:]
+        return "t.me/" + parts[0].lower() if parts and parts[0] else ""
+    return registrable(h)
+
+
+def confirming_sources(web: dict | None) -> int:
+    return len({source_bucket(s.get("url", "")) for s in (web or {}).get("sources", [])
+                if isinstance(s, dict) and s.get("tone") == "pos" and not s.get("bare")} - {""})
 
 
 def clean_web(d: dict, found: dict[str, str], own_host: str) -> dict | None:
@@ -49,10 +72,12 @@ def clean_web(d: dict, found: dict[str, str], own_host: str) -> dict | None:
 
     src = []
     for u in d.get("source_urls") or []:
-        if isinstance(u, str) and u in found and _host(u) != own_host and len(src) < 5:
+        if isinstance(u, str) and u in found and source_bucket(u) and source_bucket(u) != source_bucket("https://" + own_host) and len(src) < 5:
             src.append({"url": u, "title": (found[u] or _host(u))[:90]})
-    return {"verdict": d["verdict"], "summary": str(d.get("summary") or "").strip()[:240],
-            "scam_reports": num(d.get("scam_reports")), "positive_reports": num(d.get("positive_reports")), "sources": src,
+    n_sources = len({source_bucket(x["url"]) for x in src} - {""})
+    verdict = d["verdict"] if n_sources else "no_data"
+    return {"verdict": verdict, "summary": str(d.get("summary") or "").strip()[:240] if n_sources else "Ссылки на независимые материалы не подтверждены.",
+            "scam_reports": min(num(d.get("scam_reports")), n_sources), "positive_reports": min(num(d.get("positive_reports")), n_sources), "sources": src,
             "checked": len([u for u in found if _host(u) != own_host])}
 
 
@@ -186,10 +211,12 @@ def classify_results(results: list[dict], name: str, host: str) -> dict:
             continue
         seen.add(url)
         used += 1
-        n, g = polarity(text)
+        promo = bool(PROMO_RE.search(text))
+        n, g = polarity(text, promo)
+        g = g and not promo
         neg += n
         pos += g
-        tone = "neg" if n and not g else "pos" if g and not n else "mixed" if n and g else "neu"
+        tone = "neg" if n and not g else "pos" if g and not n else "mixed" if n and g else "promo" if promo else "neu"
         pages.append({"url": url, "title": (title[:90] or _host(url)), "tone": tone})
     if used < 2:
         verdict = "no_data"
@@ -201,7 +228,7 @@ def classify_results(results: list[dict], name: str, host: str) -> dict:
         verdict = "mixed"
     else:
         verdict = "no_data"
-    order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3}
+    order = {"neg": 0, "mixed": 1, "pos": 2, "neu": 3, "promo": 4}
     src = sorted(pages, key=lambda x: order[x["tone"]])[:6]
     summary = {"no_data": f"Независимых упоминаний найдено мало ({used}), выводов не делаем.",
                "negative": f"В сети чаще встречаются жалобы: {neg} из {used} найденных страниц с упоминанием проекта.",
@@ -401,6 +428,8 @@ def _aliases(name: str, host: str, extra: list[str] | None = None) -> tuple[list
     extra = [x.lower().strip() for x in (extra or []) if x and len(x.strip()) >= 6]
     if host.startswith("t.me/"):
         n = host.split("/", 1)[1]
+        if "/" in n:  # a named Mini App: do not confuse it with other apps of the same bot
+            return [f"t.me/{n}", n], [n]
         short = re.sub(r"(?:_?game)?_?bot$", "", n)
         names = [x for x in dict.fromkeys([short, n] + extra) if len(x) >= 5]
         return ([f"t.me/{n}", f"@{n}"] + names, [x for x in names if " " not in x][:2] or ([n] if n else []))
@@ -537,7 +566,7 @@ async def tg_posts(name: str, host: str, extra: list[str] | None = None) -> dict
             log.warning("telegram search failed", exc_info=True)
             if not msgs and not chans:
                 return None
-    own = host.split("/", 1)[1].lower() if host.startswith("t.me/") else ""
+    own = host.split("/")[1].lower() if host.startswith("t.me/") else ""
     if client:
         asyncio.ensure_future(_grow_index(client, msgs, needles, own))
     if own:  # посты из самого проверяемого канала независимыми не считаем

@@ -7,7 +7,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from . import config, db, services
+from . import config, db, identity, services
 
 log = logging.getLogger("ingest")
 
@@ -48,7 +48,7 @@ def rule_key(url: str) -> str:
     host = _host(url)
     if host in ("t.me", "telegram.me"):
         first = p.path.strip("/").split("/")[0].lower()
-        return f"t.me/{first}"
+        return identity.telegram_target(url) or f"t.me/{first}"
     return host
 
 

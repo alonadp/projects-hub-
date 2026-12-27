@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import check, config, db, deals, ingest, match, risk, services, siteinfo, social, webintel
+from . import check, config, db, deals, ingest, live_radar, match, risk, services, siteinfo, social, webintel
 from .auth import current_user
 from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
                   notify_admins_proof, notify_users)
@@ -78,6 +78,76 @@ async def _approved_project(pid: int) -> dict:
     if not p:
         raise HTTPException(404, "Проект не найден")
     return p
+
+
+# ───────────── Живой радар: сигналы сообщества ─────────────
+_signal_lock = asyncio.Lock()
+
+
+class SignalIn(BaseModel):
+    kind: str
+    note: str = Field(min_length=10, max_length=300)
+
+
+@router.get("/live-radar")
+async def live_snapshot(user=Depends(current_user)):
+    result = await live_radar.snapshot(user["id"])
+    if user["is_admin"]:
+        result["pending"] = await live_radar.pending()
+    return result
+
+
+@router.post("/projects/{pid}/live-watch")
+async def live_watch(pid: int, body: FavIn, user=Depends(current_user)):
+    await _approved_project(pid)
+    if body.on:
+        await db.run("INSERT OR IGNORE INTO live_watch(project_id,user_id) VALUES(?,?)", (pid,user["id"]))
+    else:
+        await db.run("DELETE FROM live_watch WHERE project_id=? AND user_id=?", (pid,user["id"]))
+    return {"watching": body.on}
+
+
+@router.post("/projects/{pid}/signals")
+async def create_signal(pid: int, body: SignalIn, user=Depends(current_user)):
+    await _approved_project(pid)
+    note = body.note.strip()
+    if body.kind not in live_radar.KINDS or len(note) < 10:
+        raise HTTPException(400, "Выбери тип сигнала и опиши, что произошло")
+    now = int(time.time())
+    async with _signal_lock:
+        if (await db.q1("SELECT COUNT(*) n FROM project_signals WHERE user_id=? AND created_at>?",
+                         (user["id"], now-86400)))["n"] >= 5:
+            raise HTTPException(429, "Не больше 5 сигналов в сутки")
+        if await db.q1("""SELECT id FROM project_signals WHERE project_id=? AND user_id=? AND kind=? AND status='pending'""",
+                       (pid, user["id"], body.kind)):
+            raise HTTPException(409, "Сигнал уже на модерации")
+        sid = await db.run("INSERT INTO project_signals(project_id,user_id,kind,note,created_at) VALUES(?,?,?,?,?)",
+                           (pid,user["id"],body.kind,note,now))
+    asyncio.create_task(notify_users(list(config.ADMIN_IDS), "📡 Новый сигнал на модерации в «Живом радаре».", pid))
+    return {"id": sid, "status": "pending"}
+
+
+@router.post("/signals/{sid}/{action}")
+async def review_signal(sid: int, action: str, user=Depends(current_user)):
+    if not user["is_admin"]:
+        raise HTTPException(403, "Только администратор")
+    if action not in ("approve","reject"):
+        raise HTTPException(400, "Неизвестное действие")
+    s = await db.q1("""SELECT s.*,p.name FROM project_signals s JOIN projects p ON p.id=s.project_id
+        WHERE s.id=? AND p.status='approved'""", (sid,))
+    if not s or s["status"] != "pending":
+        raise HTTPException(404, "Сигнал уже обработан или не найден")
+    status = "approved" if action == "approve" else "rejected"
+    changed = await db.run_rc("UPDATE project_signals SET status=?,reviewed_at=? WHERE id=? AND status='pending'",
+                              (status, int(time.time()), sid))
+    if not changed:
+        raise HTTPException(409, "Сигнал уже обработан")
+    if status == "approved":
+        followers = [uid for uid in await live_radar.followers(s["project_id"]) if uid != s["user_id"]]
+        if followers:
+            message = f"📡 Новый сигнал: <b>{html.escape(s['name'])}</b> · {live_radar.KINDS[s['kind']]}. Сообщение принято модератором; это не окончательный вердикт."
+            asyncio.create_task(notify_users(followers, message, s["project_id"]))
+    return {"status": status}
 
 
 # ───────────── общее ─────────────
@@ -151,6 +221,7 @@ async def project(pid: int, user=Depends(current_user)):
     p = await services.get_project(pid, user["id"])
     if not p or (p["status"] != "approved" and not (p["mine"] or user["is_admin"])):
         raise HTTPException(404, "Проект не найден")
+    p["live_watching"] = bool(await db.q1("SELECT 1 x FROM live_watch WHERE project_id=? AND user_id=?", (pid,user["id"])))
     return p
 
 
@@ -516,8 +587,8 @@ async def add_proof(pid: int, body: ProofIn, user=Depends(current_user)):
         raise HTTPException(400, "Нужна картинка JPG или PNG")
     if len(raw) > 2_000_000:
         raise HTTPException(400, "Картинка слишком большая")
-    if await db.q1("SELECT 1 x FROM proofs WHERE project_id=? AND user_id=? AND status IN ('pending','approved')", (pid, user["id"])):
-        raise HTTPException(409, "Ты уже отправлял пруф для этого проекта")
+    if await db.q1("SELECT 1 x FROM proofs WHERE project_id=? AND user_id=? AND (status='pending' OR (status='approved' AND created_at>?))", (pid, user["id"], int(time.time())-7*86400)):
+        raise HTTPException(409, "Есть пруф на модерации или принятый за последние 7 дней")
     day = await db.q1("SELECT COUNT(*) n FROM proofs WHERE user_id=? AND created_at>?", (user["id"], int(time.time()) - 86400))
     if day["n"] >= 5:
         raise HTTPException(429, "Не больше 5 пруфов в сутки")

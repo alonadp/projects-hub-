@@ -366,6 +366,10 @@ async def cb_proof(c: CallbackQuery):
             (r["project_id"], r["user_id"], int(time.time())))
         await social.award(r["user_id"], f"proof:{r['id']}", social.XP["proof"])
         await notify_users([r["user_id"]], f"🧾 Твой пруф принят! +{social.XP['proof']} XP, отзыв «платит» теперь весит больше.", r["project_id"])
+        from . import live_radar
+        watchers = [uid for uid in await live_radar.followers(r["project_id"]) if uid != r["user_id"]]
+        if watchers:
+            asyncio.create_task(notify_users(watchers, "📡 Новый пруф выплаты принят модератором. Это не гарантия будущих выплат.", r["project_id"]))
         await _finish(c, "✅ Принято")
     else:
         await db.run("UPDATE proofs SET status='rejected' WHERE id=?", (r["id"],))

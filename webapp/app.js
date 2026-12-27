@@ -18,7 +18,7 @@ const S = {
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
   deals: {}, dealSection: 'vibe',
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
-  featured: [], profile: null, proofImg: null,
+  featured: [], profile: null, proofImg: null, live: null, liveFilter: "all", watch: {},
 };
 
 /* ───────── утилиты ───────── */
@@ -124,7 +124,7 @@ function card(p) {
     <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
     <div class="pmain">
       <div class="ptitle"><b>${esc(p.name)}</b>${vbadge(p)}${dotHtml(p)}${p.flag ? '<span class="tag warn">скам?</span>' : p.risk && p.risk.level === 'high' ? '<span class="tag warn">риск</span>' : ''}</div>
-      <div class="pdesc">${esc(p.short_desc)}</div>
+      <div class="pdesc">${esc(p.short_desc)}</div><small class="cardproof">${p.proofs ? `Пруфы от ${p.proofs} участн.` : 'Без принятых пруфов'}</small>
       <div class="pmeta"><span class="mc">${catHtml(p.category)}</span><i>·</i><span class="mc">${ic('up', 13)} ${p.up}</span><i>·</i><span class="mc">${ic('chat', 13)} ${p.comments}</span></div>
     </div>
     ${trustRing(p)}
@@ -188,18 +188,24 @@ const TILES = [
 ];
 function homeView() {
   const items = S.items || [];
-  const tiles = TILES.map(t => ({ ...t, n: items.filter(t.test).length })).filter(t => t.n);
+  const tiles = TILES.map(t => ({ ...t, n: items.filter(t.test).length }));
+  const recent = items.slice().sort(sorters.new).slice(0, 5);
   return `
-  <header class="sticker"><h1>RADARAPPS</h1><span>НЕ ТРАТЬ ВРЕМЯ НА МУСОР</span></header>
-  <button class="chk" data-act="checksheet"><i class="radar"></i><span><b>Проверить проект по ссылке</b><small>Что известно и что о нём пишут</small></span></button>
-  <div class="tiles ${S.homeShown ? '' : 'in'}">
-    ${tiles.map(t => `<button class="tile" style="--c:${t.c}" data-act="section" data-key="${t.key}"><b>${t.name}</b><i>${t.n}</i></button>`).join('')}
-    <button class="tile" style="--c:var(--bad)" data-act="sos"><b>Попал<br>на скам?</b><i>SOS</i></button>
-  </div>
-  <button class="btn block" data-act="section" data-key="all">Все проекты${S.items ? ' · ' + items.length : ''}</button>
-  <button class="btn block addrow" data-act="addproject">${ic('plus', 14)} Добавить проект</button>
+  <header class="brandbar"><div class="brandmark">${ic('shield', 23)} RADARAPPS</div><button class="btn sm" data-act="tab" data-key="profile" aria-label="Профиль">${ic('t_profile', 22)}</button></header>
+  <div class="brandintro"><h1>НЕ ТРАТЬ ВРЕМЯ<br>НА МУСОР.</h1><p>Здесь проекты с открытыми доказательствами.</p></div>
+  <section class="checkhero">
+    <div class="checkherotop"><div><div class="checktitle">SCAM<br>CHECK</div><p>Проверь проект по ссылке</p></div><img src="/radar-cat.png" alt="Кот-разведчик"></div>
+    <div class="quickcheck"><input id="home_check" inputmode="url" autocomplete="off" aria-label="Ссылка на проект" placeholder="Вставь ссылку"><button class="btn main" data-act="homecheck">Проверить</button></div>
+  </section>
+  <button class="liveentry" data-act="tab" data-key="live"><span class="radarmini"></span><span><b>ЖИВОЙ РАДАР</b><small>Свежие пруфы и сигналы сообщества</small></span><i>→</i></button>
+  <div class="homeheading"><h2>Каталог</h2><button class="ownlink" data-act="section" data-key="all">Все проекты ${S.items ? '· ' + items.length : ''} →</button></div>
+  <div class="chips homechips">${tiles.map(t => `<button class="chip" data-act="section" data-key="${t.key}">${t.name.replace('<br>',' ')} <small>${t.n}</small></button>`).join('')}</div>
+  <div class="homeheading"><h3>Новые проекты</h3><button class="ownlink" data-act="tab" data-key="feed">Лента →</button></div>
+  ${recent.length ? recent.map(card).join('') : '<div class="empty">' + (S.items ? 'Пока нет проектов. Добавь первый проект.' : 'Загрузка…') + '</div>'}
+  <button class="btn block addrow" data-act="addproject">${ic('plus',14)} ${S.me && S.me.is_admin ? 'Добавить проект' : 'Предложить проект'}</button>
   <div id="match">${matchHtml()}</div>
-  <div id="feat">${featHtml()}</div>`;
+  <div id="feat">${featHtml()}</div>
+  <button class="btn block sosbottom" data-act="sos">${ic('alert',18)} Попал на скам? Что делать →</button>`;
 }
 function sosSheet() {
   showSheet(`<h3>Попал на скам?</h3><ul class="tips">
@@ -282,6 +288,46 @@ function feedView() {
   }).join('');
   return `<div class="title">Лента</div>` + (body || '<div class="empty">Здесь появятся комментарии и события проектов.</div>');
 }
+const LIVE_NAMES = {withdrawal:'Проблема с выводом',terms:'Изменились условия'};
+function liveView() {
+  const R = S.live;
+  if (!R) return '<div class="title">Живой радар</div><div class="empty">Загрузка…</div>';
+  const all = R.items || [];
+  const filter = S.liveFilter || 'all';
+  const items = all.filter(p => filter === 'all' || (filter === 'watch' ? p.watching : p.state === filter));
+  const points = items.slice(0, 36).map((p, i) => {
+    const age = p.signal_ts ? Math.max(0,(R.ts-p.signal_ts)/86400) : 30;
+    const rad = 12 + 32 * Math.min(age/30,1), angle = i * 2.39996323;
+    const x = 50 + rad*Math.cos(angle), y = 50 + rad*Math.sin(angle);
+    return `<button class="signalpoint ${p.state}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%" data-act="open" data-id="${p.id}" aria-label="${esc(p.name)}: ${esc(p.label)}"></button>`;
+  }).join('');
+  const options = [['all','Все'],['proof','Пруфы'],['alert','Тревожные'],['stale','Мало данных'],['watch','Слежу']];
+  const rows = items.map(p => `<article class="signalcard">
+      <button class="signalopen" data-act="open" data-id="${p.id}"><i class="signalbadge ${p.state}"></i><div><b>${esc(p.name)}</b><small>${esc(p.label)}${p.signal_ts ? ' · '+ago(p.signal_ts) : ''}</small>
+      ${p.proof_ts ? `<small>Последний пруф получен: ${dateStr(p.proof_ts)}</small>` : ''}
+      ${p.complaints ? `<small>Жалоб за 30 дней: ${p.complaints} (от пользователей)</small>`:''}
+      </div><span>→</span></button>
+      ${p.signals.map(s => `<div class="signalnote"><b>${esc(s.label)} · ${dateStr(s.ts)}</b><div>${esc(s.note)}</div><small>Сообщение принято модератором</small></div>`).join('')}
+      <div class="signalactions"><button class="btn sm" data-act="watchlive" data-id="${p.id}">${p.watching ? '✓ Слежу' : '+ Следить'}</button><button class="btn sm" data-act="sharesignal" data-id="${p.id}">${ic('send',14)} Поделиться</button></div>
+    </article>`).join('');
+  const queue = (R.pending || []).map(s => `<section class="box"><b>${esc(s.name)} · ${esc(LIVE_NAMES[s.kind] || s.kind)}</b><p>${esc(s.note)}</p><div class="two"><button class="btn main" data-act="reviewsignal" data-kind="approve" data-id="${s.id}">Принять</button><button class="btn" data-act="reviewsignal" data-kind="reject" data-id="${s.id}">Отклонить</button></div></section>`).join('');
+  return `<header class="top"><h1>ЖИВОЙ<br>РАДАР</h1><button class="add" data-act="tab" data-key="catalog">← Каталог</button></header>
+    <p class="muted">Чем ближе точка к центру, тем свежее сообщение или пруф. Цвет — не гарантия безопасности.</p>
+    <div class="livemap">${points}<div class="mapcenter"></div></div>
+    <div class="radarlegend"><span><i class="signalbadge proof"></i> Свежий пруф</span><span><i class="signalbadge stale"></i> Мало данных</span><span><i class="signalbadge alert"></i> Сигнал риска</span></div>
+    <div class="chips">${options.map(([k,n])=>`<button class="chip ${filter===k?'on':''}" data-act="livefilter" data-key="${k}">${n}</button>`).join('')}</div>
+    <div class="homeheading"><h2>Сигналы</h2><small>${items.length} проектов</small></div>
+    ${queue ? '<h3>На модерации</h3>'+queue : ''}
+    ${rows || '<div class="empty">Здесь пока нет сигналов.</div>'}
+    <div class="hint">Пруф принят модератором, но может относиться к прошлой выплате. Жалоба ещё не доказывает скам. Не отправляй деньги ради теста.</div>`;
+}
+function signalSheet() {
+  showSheet(`<h3>Отправить сигнал</h3><p class="muted">Сообщи о своём опыте. Не выкладывай номера карт, кошельков, телефоны, пароли, сид-фразы или коды.</p>
+    <button class="btn main block" data-act="proofsheet">Получил выплату · приложить пруф</button>
+    <label class="f"><span>Тип события</span><select id="live_kind"><option value="withdrawal">Проблема с выводом</option><option value="terms">Изменились условия</option></select></label>
+    <label class="f"><span>Что именно произошло? Когда? (10–300 символов)</span><textarea id="live_note" maxlength="300"></textarea></label>
+    <button class="btn block" data-act="sendsignal">На модерацию</button><div class="hint">Сигнал публикуется только после решения модератора.</div>`);
+}
 function ratingView() {
   const seg = `<div class="seg"><button class="${S.boardTab === 'projects' ? 'on' : ''}" data-act="seg" data-key="projects">Проекты</button>
     <button class="${S.boardTab === 'people' ? 'on' : ''}" data-act="seg" data-key="people">Люди</button></div>`;
@@ -347,7 +393,8 @@ function paintProject() {
     ${passportHtml(p)}
     ${shotsHtml(p)}
     ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
-    ${SIMPLE ? '' : riskHtml(p)}
+    ${SIMPLE ? `<button class="btn block" data-act="checksheetproject">${ic('shield',18)} Анализ проекта</button>` : riskHtml(p)}
+    <div class="signalactions project-signal"><button class="btn main" data-act="signalsheet">📡 Отправить сигнал</button><button class="btn" data-act="watchproject">${S.watch[p.id] ? '✓ Слежу' : '+ Следить'}</button></div>
     ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
     <div class="box">
       <div class="rrow"><span>Нравится проект?</span><div class="votes">
@@ -656,7 +703,7 @@ async function openProject(id) {
   try {
     const [p, c, pr] = await Promise.all([api('/projects/' + id), api(`/projects/${id}/comments`), api(`/projects/${id}/proofs`)]);
     if (S.pid !== id) return;
-    S.project = p; S.comments = c.items; S.proofs = pr.items; syncItem(p);
+    S.project = p; S.comments = c.items; S.proofs = pr.items; S.watch[id] = p.live_watching; syncItem(p);
     api(`/projects/${id}/hit`, { method: 'POST', body: { kind: 'view' } }).catch(() => {});
     paintProject(); paintComments();
   } catch (e) { toast(e.message); closeProject(); }
@@ -665,6 +712,7 @@ function closeProject() {
   S.pid = null; S.project = null; S.comments = null; S.replyTo = null;
   render();
   window.scrollTo(0, S.scroll || 0);
+  if (S.tab === 'live') loadTab('live').then(() => { if (S.tab === 'live' && S.pid == null) render(); }).catch(e => toast(e.message));
 }
 
 /* ───────── шторка «Добавить проект» ───────── */
@@ -800,7 +848,7 @@ function profileView() {
 }
 
 /* ───────── роутинг и рендер ───────── */
-function syncBack() { if (tg) { (S.pid != null || !$('#sheet').hidden || (S.tab === 'catalog' && S.section && !S.quiz)) ? tg.BackButton.show() : tg.BackButton.hide(); } }
+function syncBack() { if (tg) { (S.pid != null || !$('#sheet').hidden || (S.tab === 'catalog' && S.section && !S.quiz) || S.tab === 'live') ? tg.BackButton.show() : tg.BackButton.hide(); } }
 function render() {
   const inProject = S.pid != null;
   if (S.quiz && !inProject) { $('#tabs').hidden = true; $('#composer').hidden = true; $('#view').innerHTML = quizView(); return; }
@@ -810,10 +858,10 @@ function render() {
   if (inProject) {
     view.innerHTML = projectShell(); paintProject(); paintComments(); paintComposer();
   } else {
-    $('#tabs').innerHTML = TABS.map(([k, n]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-key="${k}">
+    $('#tabs').innerHTML = TABS.map(([k, n]) => `<button class="${(S.tab === k || (S.tab === 'live' && k === 'catalog')) ? 'on' : ''}" data-act="tab" data-key="${k}">
       ${ic('t_' + k, 24)}${n}</button>`).join('');
     const home = S.tab === 'catalog' && !S.section;
-    view.innerHTML = { catalog: catalogView, deals: dealsView, feed: feedView, fav: favView, rating: ratingView, profile: profileView }[S.tab]();
+    view.innerHTML = { catalog: catalogView, deals: dealsView, feed: feedView, fav: favView, rating: ratingView, profile: profileView, live: liveView }[S.tab]();
     if (!home) S.homeShown = false;
     else if (S.items && !S.homeShown) setTimeout(() => { S.homeShown = true; }, 700);
   }
@@ -821,6 +869,7 @@ function render() {
 }
 async function loadTab(tab) {
   if (tab === 'catalog') { const r = await api('/projects'); S.items = r.items; S.featured = r.featured || []; }
+  if (tab === 'live') S.live = await api('/live-radar');
   if (tab === 'deals') S.deals[S.dealSection] = (await api('/deals?section=' + S.dealSection)).items;
   if (tab === 'fav') S.fav = (await api('/favorites')).items;
   if (tab === 'feed') S.feed = (await api('/feed')).items;
@@ -834,6 +883,36 @@ const actions = {
     if (el.dataset.key === 'catalog') S.section = null;
     S.tab = el.dataset.key; hap(); render(); window.scrollTo(0, 0);
     await loadTab(S.tab); if (S.pid == null) render();
+  },
+  homecheck() { checkSheet(($('#home_check') || {}).value || ''); },
+  checksheetproject() { checkSheet(S.project.url); },
+  signalsheet: () => signalSheet(),
+  livefilter(el) { S.liveFilter = el.dataset.key; render(); },
+  async watchlive(el) {
+    const id = +el.dataset.id; const p = S.live.items.find(x => x.id === id);
+    const r = await api(`/projects/${id}/live-watch`, {method:'POST',body:{on:!p.watching}});
+    p.watching = r.watching; S.watch[id] = r.watching; render();
+  },
+  async watchproject() {
+    const id = S.pid; const r = await api(`/projects/${id}/live-watch`, {method:'POST',body:{on:!S.watch[id]}});
+    S.watch[id]=r.watching; if (S.live) { const p = S.live.items.find(x=>x.id===id); if(p) p.watching=r.watching; } paintProject(); toast(r.watching?'Следишь за сигналами':'Подписка снята');
+  },
+  async sendsignal() {
+    const note = $('#live_note').value.trim();
+    if(note.length<10) return toast('Опиши событие подробнее');
+    await api(`/projects/${S.pid}/signals`,{method:'POST',body:{kind:$('#live_kind').value,note}});
+    closeSheet(); toast('Отправлено на модерацию');
+  },
+  async reviewsignal(el) {
+    await api(`/signals/${el.dataset.id}/${el.dataset.kind}`,{method:'POST'});
+    S.live=await api('/live-radar'); render(); toast('Сигнал обработан');
+  },
+  sharesignal(el) {
+    const p = S.live.items.find(x=>x.id===+el.dataset.id);
+    if(!S.me_bot) return toast('Ссылка будет доступна в Telegram');
+    const url = `https://t.me/${S.me_bot}?start=p_${p.id}`;
+    const text = `📡 Радар: ${p.name} · ${p.label}${p.signal_ts?' · '+dateStr(p.signal_ts):''}. Это не гарантия безопасности.`;
+    openLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
   },
   open: (el) => openProject(+el.dataset.id),
   async dealsec(el) { S.dealSection = el.dataset.key; hap(); render(); await loadTab('deals'); if (S.tab === 'deals' && S.pid == null) render(); },
@@ -991,9 +1070,10 @@ document.addEventListener('input', ev => {
   if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); const f = $('#feat'); if (f) f.innerHTML = featHtml(); }
 });
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && ev.target.id === 'home_check') { ev.preventDefault(); actions.homecheck(); }
   if (ev.key === 'Enter' && ev.target.id === 'ci') { ev.preventDefault(); actions.send().catch(e => toast(e.message)); }
 });
-if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); else if (S.section) actions.home(); });
+if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); else if (S.tab === 'live') actions.tab({dataset:{key:'catalog'}}); else if (S.section) actions.home(); });
 
 /* ───────── старт ───────── */
 const me0Quiz = () => !S.quiz;

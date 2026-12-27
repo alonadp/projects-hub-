@@ -75,8 +75,7 @@ def compute(*, up, down, paid, unpaid, scam, proofs, uptime, online, verified, u
         pts -= 15
         why.append((f"пруфов выплат принято: {proofs}", False))
     if verified:
-        pts -= 15
-        why.append(("проверено командой каталога", False))
+        why.append(("есть отметка модерации каталога; она не уменьшает риск", False))
     # чёрные списки фишинга и вредоносных сайтов: самый сильный сигнал
     if bl and bl.get("hit"):
         pts += 60

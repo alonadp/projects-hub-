@@ -85,6 +85,17 @@ CREATE TABLE IF NOT EXISTS proofs(
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_proofs ON proofs(project_id, status);
+CREATE TABLE IF NOT EXISTS project_signals(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('withdrawal','terms')), note TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+  created_at INTEGER NOT NULL, reviewed_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_project_signals ON project_signals(project_id,status,created_at);
+CREATE INDEX IF NOT EXISTS idx_signal_user ON project_signals(user_id,created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_signal ON project_signals(project_id,user_id,kind) WHERE status='pending';
+CREATE TABLE IF NOT EXISTS live_watch(project_id INTEGER NOT NULL,user_id INTEGER NOT NULL,
+  PRIMARY KEY(project_id,user_id));
 CREATE TABLE IF NOT EXISTS claims(
   project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending', ts INTEGER NOT NULL,
