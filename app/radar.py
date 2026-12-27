@@ -15,41 +15,56 @@ EARN_RE = re.compile(r"заработ|выплат|вывод|выводи|пл�
 SKIP_HOSTS = ("youtube.com", "youtu.be", "instagram.com", "twitter.com", "x.com", "vk.com", "facebook.com", "tiktok.com", "google.com", "apple.com",
               "play.google.com", "telegra.ph", "wikipedia.org", "github.com", "t.co", "bit.ly", "discord.gg", "discord.com", "reddit.com", "medium.com",
               "binance.com", "bybit.com", "okx.com", "coinmarketcap.com", "coingecko.com", "tonviewer.com", "tonscan.org", "ton.org", "telegram.org")
-KEY_RE = re.compile(r"(?i)промо\s*-?\s*код\w*|promo\s*-?\s*code\w*|promocode|promo|купон\w*|coupon|\bcodes?\b|\bкод\w*|вводи\w*|введи\w*|активир\w*|по коду|use code|with code|bonus code")
-TOKEN_RE = re.compile(r"[`«\"'“‘(\[]?\s*([A-Za-zА-Яа-я0-9][A-Za-zА-Яа-я0-9_\-]{3,23})\s*[`»\"'”’)\]]?")
+PROMO_DAYS = 14
+KEY_RE = re.compile(r"(?i)(?<![\w-])(?:промо[\s-]*код(?:ом|у|а)?|промо|промокод|"
+                    r"подар(?:очн|унк\w*)\w*\s+код|бонусн\w*\s+код|код\s+(?:активац\w*|бонуса|подарка)|"
+                    r"(?:promo|gift|redeem|bonus|voucher|discount|coupon|reward)[\s-]*code|promocode|"
+                    r"купон|coupon|voucher|promo|(?:use|enter|with)\s+code|код|code)(?![\w-])")
+TOKEN_RE = re.compile(r"(?P<quote>[`«\"'“‘])?(?P<code>[A-Za-zА-Яа-яІіЇїЄєҐґ0-9][A-Za-zА-Яа-яІіЇїЄєҐґ0-9_-]{2,31})(?![\w-])")
+PRIVATE_CODE = re.compile(r"(?i)verification|authentication|security|password|one[- ]time|login|otp|подтверждени|авторизаци|парол|входа|підтвердженн|авторизаці")
 STOP = {"promo", "code", "codes", "bonus", "free", "http", "https", "telegram", "канал", "промокод", "промо", "купон", "coupon", "bonus", "кода", "коды", "вводи", "введи", "ввести", "всех",
         "тоже", "есть", "будет", "можно", "после", "через", "только", "нужно", "ссылка", "ссылке", "ссылку", "первый", "новый", "новая", "бонус", "бесплатно", "регистрации", "регистрация",
-        "активируй", "активировать", "получи", "получить", "скидка", "скидку", "скидки", "работает", "действует", "действителен", "никаких", "каждый", "выплата", "выплаты", "чтобы", "когда"}
+        "активируй", "активировать", "получи", "получить", "скидка", "скидку", "скидки", "работает", "действует", "действителен", "никаких", "каждый", "выплата", "выплаты", "чтобы", "когда",
+        "для", "на", "код", "gift", "redeem", "voucher", "discount", "reward", "here", "available", "invalid", "expired", "new", "your", "the", "for", "and", "copy", "enter", "click", "none", "null", "used", "active", "inactive", "valid", "official", "soon", "only", "please", "usd", "usdt", "ton", "sol", "btc", "eth", "uah", "руб"}
 DATE_RE = re.compile(r"(?i)(?:до|until|till|expires?|действует до|valid until)\s+(\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|\d{1,2}\s+[а-яa-z]{3,9})")
 REWARD_RE = re.compile(r"(?i)(\+?\s?\d[\d\s.,]*\s?(?:\$|usdt|usd|ton|тон|₽|руб|грн|₴|%|звезд\w*|stars?|монет\w*|coins?|токен\w*))")
 
 
 def find_codes(text: str) -> list[dict]:
-    """Коды из текста поста. Берём слово сразу после слова-маркера («промокод», «код», «use code»…) в пределах 40 символов:
-    код — это либо КАПС/с цифрами, либо слово в кавычках/обратных апострофах. Простые слова без этих признаков не принимаем."""
+    """Ищем только первый токен после явного маркера, а не слово где-то в абзаце."""
     out, seen = [], set()
     for m in KEY_RE.finditer(text or ""):
-        tail = text[m.end(): m.end() + 60]
-        tail = re.sub(r"^[\s:：\-–—=→>\u200b]+", "", tail)
-        for t in TOKEN_RE.finditer(tail[:45]):
-            tok, raw = t.group(1), t.group(0)
-            quoted = bool(re.search(r"[`«\"'“‘]", raw[:2]))
-            low = tok.lower()
-            if low in STOP or tok.isdigit() or len(tok) < 4:
+        before = text[max(0, m.start() - 36):m.start()]
+        tail = text[m.end():m.end() + 80]
+        # Исключаем коды входа/подтверждения, даже если они встретились в публичном посте.
+        if PRIVATE_CODE.search(before + " " + tail[:30]):
+            continue
+        sep = re.match(r"^[\s:：\-–—=→>\u200b🎁🎟🔥✨👉✅🔑]*", tail)
+        rest = tail[sep.end():]
+        t = TOKEN_RE.match(rest)
+        if not t:
+            continue
+        tok, quoted = t.group("code"), bool(t.group("quote"))
+        low = tok.lower()
+        after = rest[t.end():]
+        explicit = any(x in sep.group(0) for x in (":", "：", "="))
+        if low in STOP or after.startswith(("/", "@")) or re.match(r"\.[A-Za-z0-9]", after):
+            continue
+        if tok.isdigit():
+            if not (6 <= len(tok) <= 12 and (explicit or quoted)) or re.match(r"(?i)^\s*(?:[$€₽%]|usdt|usd|ton|sol|грн|руб|stars?\b)", after):
                 continue
+        else:
             has_digit = any(ch.isdigit() for ch in tok)
-            caps = tok.upper() == tok and any(ch.isalpha() for ch in tok)
+            caps = tok.isupper()
             mixed = any(ch.isupper() for ch in tok[1:]) and any(ch.islower() for ch in tok)
-            if not (has_digit or caps or mixed or quoted):
+            if not (has_digit or caps or mixed or quoted or (explicit and len(tok) >= 4 and tok.isascii())):
                 continue
-            if re.fullmatch(r"[А-Яа-я]+", tok) and not (caps or quoted):
-                continue
-            if tok.upper() not in seen:
-                seen.add(tok.upper())
-                ctx = " ".join(text[max(0, m.start() - 90): m.end() + 120].split())
-                dm, rm = DATE_RE.search(text), REWARD_RE.search(ctx)
-                out.append({"code": tok, "ctx": ctx, "until": dm.group(1) if dm else "", "reward": rm.group(1).strip() if rm else ""})
-            break  # первый подходящий токен после маркера
+        if tok.upper() in seen:
+            continue
+        seen.add(tok.upper())
+        ctx = " ".join(text[max(0, m.start() - 90):m.end() + 120].split())
+        dm, rm = DATE_RE.search(ctx), REWARD_RE.search(ctx)
+        out.append({"code": tok, "ctx": ctx, "until": dm.group(1) if dm else "", "reward": rm.group(1).strip() if rm else ""})
     return out
 
 
@@ -138,19 +153,25 @@ async def queue() -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def collect_promos(days: int = 21) -> int:
+async def collect_promos(days: int = PROMO_DAYS) -> int:
     """Промокоды из свежих постов базы: код, сервис (ссылка в посте), срок, награда, в скольких каналах встретился."""
     since = int(time.time()) - days * DAY
     now = int(time.time())
     found: dict[tuple, dict] = {}
-    rows = await db.q("""SELECT username, ts, text, links FROM tg_index WHERE ts>=? AND (blob LIKE '%код%' OR blob LIKE '%promo%' OR blob LIKE '%купон%'
-                         OR blob LIKE '%coupon%' OR blob LIKE '%code%') AND username NOT IN (SELECT username FROM deal_channels) ORDER BY ts DESC LIMIT 20000""", (since,))
+    rows = await db.q("""SELECT username, mid, ts, text, links FROM tg_index WHERE ts>=? AND (blob LIKE '%код%' OR blob LIKE '%promo%' OR blob LIKE '%купон%'
+                         OR blob LIKE '%coupon%' OR blob LIKE '%code%' OR blob LIKE '%промо%' OR blob LIKE '%voucher%') AND username NOT IN (SELECT username FROM deal_channels) ORDER BY ts DESC LIMIT 20000""", (since,))
     for r in rows:
         text = r["text"] or ""
         urls = [u for u in (services.normalize_url(x) for x in ingest.extract_urls(text + " " + (r["links"] or ""))) if _good_url(u)]
+        # Не угадываем сервис, когда пост ссылается сразу на несколько проектов.
+        targets = {ingest.url_key(u): ingest.strip_ref(u)[0] for u in urls}
+        service, target_url = next(iter(targets.items())) if len(targets) == 1 else ("", "")
+        username = r["username"]
+        if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_]{4,32}", username) or r["mid"] <= 0:
+            continue
+        source = f"https://t.me/{username}/{r['mid']}"
         for c in find_codes(text):
-            service = ingest.url_key(urls[0]) if urls else ""
-            f = found.setdefault((c["code"], service), {"url": urls[0] if urls else "", "chans": set(), "ts": r["ts"], "ctx": c["ctx"], "until": c["until"], "reward": c["reward"]})
+            f = found.setdefault((c["code"], service), {"url": target_url, "source": source, "chans": set(), "ts": r["ts"], "ctx": c["ctx"], "until": c["until"], "reward": c["reward"]})
             f["chans"].add(r["username"])
             f["ts"] = max(f["ts"], r["ts"])
             f["until"] = f["until"] or c["until"]
@@ -158,6 +179,15 @@ async def collect_promos(days: int = 21) -> int:
     for (code, service), f in found.items():
         ctx = (f["ctx"] + (f" | до {f['until']}" if f["until"] else "") + (f" | {f['reward']}" if f["reward"] else ""))[:260]
         await db.run("""INSERT INTO promo_codes(code, service, url, context, first_ts, last_ts, chans, src) VALUES(?,?,?,?,?,?,?,?)
-                        ON CONFLICT(code, service) DO UPDATE SET last_ts=excluded.last_ts, chans=excluded.chans, context=excluded.context""",
-                     (code, service, f["url"], ctx, now, f["ts"], len(f["chans"]), ",".join(sorted(f["chans"]))[:200]))
+                        ON CONFLICT(code, service) DO UPDATE SET last_ts=excluded.last_ts, chans=excluded.chans, context=excluded.context, url=excluded.url, src=excluded.src""",
+                     (code, service, f["url"], ctx, now, f["ts"], len(f["chans"]), f["source"]))
     return len(found)
+
+
+async def promo_list(limit: int = 30) -> list[dict]:
+    """Только свежие находки с прямой ссылкой на пост после строгого извлечения."""
+    rows = await db.q("""SELECT code, service, url, context, chans, last_ts, src AS source
+                         FROM promo_codes WHERE last_ts>=? AND src LIKE 'https://t.me/%'
+                         ORDER BY last_ts DESC, chans DESC LIMIT ?""",
+                      (int(time.time()) - PROMO_DAYS * DAY, limit))
+    return [dict(r) for r in rows]

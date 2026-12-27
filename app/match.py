@@ -34,7 +34,8 @@ def rank(items: list[dict], a: dict, limit: int = 12) -> list[dict]:
             continue
         site = p.get("site") or {}
         needs = site.get("needs_investment")
-        if a["invest"] == "none" and needs is True:
+        mode = (p.get("terms") or {}).get("investment")
+        if a["invest"] == "none" and (needs is True or mode in ("mixed", "deposit", "required")):
             continue
         w = weights.get(p["category"], 0 if weights else 1)
         text = f"{p['short_desc']} {p['description']}".lower()
@@ -52,7 +53,7 @@ def rank(items: list[dict], a: dict, limit: int = 12) -> list[dict]:
         else:
             fit -= 25 * (eff - budget)
         if a["invest"] == "none":
-            why.append("без вложений" if needs is False else "")
+            why.append("заявлен бесплатный старт" if needs is False else "")
         if p.get("verified"):
             why.append("проверено командой")
         why = [x for x in why if x][:3]

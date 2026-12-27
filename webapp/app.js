@@ -16,7 +16,7 @@ const S = {
   tab: 'catalog', me: null, cats: [],
   section: null, cat: 'all', sort: 'trust', q: '', flt: {},
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
-  deals: {}, dealSection: 'vibe',
+  deals: {}, dealSection: 'vibe', radarTab: 'projects',
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null, live: null, liveFilter: "all", watch: {},
 };
@@ -485,6 +485,15 @@ function tgList(w) {
     ${l.map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left"><span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>${esc(x.title)} ${ic('out', 12)}</button>`).join('')}
     ${extra > 0 ? `<div class="hint">Ещё ${extra} постов не показаны.</div>` : ''}</details>`;
 }
+function termsWarningHtml(p) {
+  const t = p.terms || {}, rate = t.high_return;
+  if (!rate || !Number.isFinite(rate.daily_percent) || !Number.isFinite(rate.percent) || !Number.isFinite(rate.hours)) return '';
+  const f = x => x.toLocaleString('ru-RU', { maximumFractionDigits: 4 });
+  return `<div class="box" style="margin:10px 0;border:1px solid var(--mid)"><b style="color:var(--mid)">⚠ Обещание высокой доходности</b>
+    <p class="desc" style="margin:6px 0">${f(rate.percent)}% за ${f(rate.hours)} ч. ≈ <b>${f(rate.daily_percent)}% в сутки</b> без капитализации, если ставка повторяется.</p>
+    ${rate.evidence ? `<p class="hint" style="margin:6px 0">${esc(rate.evidence)}</p>` : ''}
+    <div class="hint">Это заявленный доход, не подтверждение выплаты и не доказательство скама.</div></div>`;
+}
 function scanResultHtml(p, meta) {
   const r = p.risk, cls = { low: 'good', mid: 'mid', high: 'bad', unknown: '' }[r.level];
   const verdict = p.status_text || { low: 'Явных признаков скама не найдено', mid: 'Есть тревожные признаки, будь осторожен', high: 'Высокий риск скама, лучше не вкладывать', unknown: 'Данных пока мало для уверенной оценки' }[r.level];
@@ -498,8 +507,8 @@ function scanResultHtml(p, meta) {
       ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${x.tone ? `<span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>` : ''}${esc(x.title)} ${ic('out', 12)}</button>`).join('')}${tgList(w)}</div>` : `<div class="hint">Отзывы в сети найти не удалось: поисковик не ответил. Попробуй позже.</div>`;
   const when = meta && meta.cached ? 'Проверка свежая, показан недавний результат.' : 'Данные только что обновлены.';
   return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
-    <p><b>${esc(verdict)}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${tgBlock(p)}${rows ? `<ul class="rlist">${rows}</ul>` : ''}${web}
-    ${p.site && p.status_text ? siteHtml(p) : ''}${p.catalog_id ? `<button class="btn block" style="margin-top:10px" data-act="open" data-id="${p.catalog_id}">Открыть в каталоге: голоса и отзывы людей</button>` : ''}
+    <p><b>${esc(verdict)}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${tgBlock(p)}${rows ? `<ul class="rlist">${rows}</ul>` : ''}${termsWarningHtml(p)}${web}
+    ${p.status_text && (p.site || (p.terms && p.terms.investment !== 'unknown')) ? siteHtml(p) : ''}${p.catalog_id ? `<button class="btn block" style="margin-top:10px" data-act="open" data-id="${p.catalog_id}">Открыть в каталоге: голоса и отзывы людей</button>` : ''}
     ${extChecks(p)}
     <div class="hint">${when} Это автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</div>
     <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;
@@ -597,12 +606,17 @@ function calcPaint() {
 }
 const usd = x => (Math.round(x * 100) / 100).toLocaleString('ru-RU');
 function siteHtml(p) {
-  const s = p.site; if (!s) return '';
+  const s = p.site || {}; const t = p.terms || {};
+  if (!p.site && (!t.investment || t.investment === 'unknown')) return '';
   const rows = [];
   if (s.min_withdrawal) rows.push(['Минимум вывода', `${usd(s.min_withdrawal.amount)} ${esc(s.min_withdrawal.currency)}`]);
   if (s.withdraw_methods && s.withdraw_methods.length) rows.push(['Способы вывода', s.withdraw_methods.map(esc).join(', ')]);
   if (s.fee_percent != null) rows.push(['Комиссия вывода', s.fee_percent + '%']);
-  if (s.needs_investment != null) rows.push(['Вложение', s.needs_investment ? 'нужно' : 'не нужно']);
+  if (t.investment && t.investment !== 'unknown') {
+    rows.push(['Условия входа', esc(t.investment_label)]);
+    if (t.deposit_evidence) rows.push(['Депозит упоминается', esc(t.deposit_evidence)]);
+  } else if (s.needs_investment != null) rows.push(['Условия входа', s.needs_investment ? 'Вложения заявлены' : 'Бесплатный старт заявлен; платные условия неясны']);
+  if (s.investment_details) rows.push(['Условия по словам проекта', esc(s.investment_details)]);
   if (s.claimed_income) rows.push(['Обещает по доходу', esc(s.claimed_income)]);
   const pg = s.page;
   if (pg && !pg.js_empty) {
@@ -616,7 +630,7 @@ function siteHtml(p) {
   const how = s.how ? `<p class="desc" style="margin:8px 0 0">${esc(s.how)}</p>` : '';
   return `<div class="box"><div class="rrow"><span><b>Что заявляет проект</b></span></div>
     ${rows.map(([a, b]) => `<div class="crow2"><span>${a}</span><b class="sm">${b}</b></div>`).join('')}${how}
-    <div class="hint">Бот прочитал сайт проекта. Это слова самого проекта, мы их не проверяли.</div></div>`;
+    <div class="hint">Это сведения из описания проекта и найденных источников, а не подтверждённые условия выплат.</div></div>`;
 }
 function extHtml(p) {
   const x = p.ext; if (!x) return '';
@@ -804,16 +818,25 @@ async function buy(kind, pid) {
 }
 function radarBlock() {
   if (!S.me || !S.me.is_admin) return '';
-  const R = S.radar;
-  const items = R ? R.items.map(i => `<div class="cb" style="margin:8px 0"><div class="ch"><b>${esc(i.name)}</b><span>каналов: ${i.chans}</span></div>
-      <div class="muted" style="font-size:12.5px;word-break:break-all">${esc(i.short_desc || '')}<br>${esc(i.url)}</div>
+  const R = S.radar, promoTab = S.radarTab === 'promos';
+  const items = R ? R.items.map(i => `<div class="cb" style="margin:8px 0;padding:10px 0;border-bottom:1px solid var(--line)"><div class="ch"><b>${esc(i.name)}</b><span>каналов: ${i.chans}</span></div>
+      <div class="muted" style="font-size:12.5px;overflow-wrap:anywhere;word-break:normal">${esc(i.short_desc || '')}<br>${esc(i.url)}</div>
       <div class="two" style="margin-top:8px"><button class="btn main" data-act="radarok" data-id="${i.id}">Одобрить</button><button class="btn" data-act="radarno" data-id="${i.id}">Отклонить</button></div></div>`).join('') : '';
-  const promos = R ? R.promos.map(p => `<div class="muted" style="margin:6px 0;font-size:12.5px"><b style="color:var(--text,#fff)">${esc(p.code)}</b> · ${esc(p.service || 'сервис не указан')} · каналов ${p.chans}<br><i>${esc(p.context)}</i></div>`).join('') : '';
+  const promos = R ? R.promos.map(p => `<div class="box" style="margin:10px 0">
+      <div class="rrow"><span class="hint">Код · не проверен</span><span class="hint">${ago(p.last_ts)}</span></div>
+      <b style="display:block;color:var(--accent);font-size:23px;overflow-wrap:anywhere">${esc(p.code)}</b>
+      <div class="hint" style="overflow-wrap:anywhere">${esc(p.service || 'Сервис не определён')} · каналов: ${p.chans}</div>
+      <p class="desc" style="margin:8px 0;overflow-wrap:anywhere;word-break:normal">${esc(p.context)}</p>
+      <div class="two"><button class="btn main" data-act="copycode" data-code="${esc(p.code)}">${ic('copy',16)} Копировать</button>
+      ${/^https:\/\/t\.me\/[A-Za-z0-9_]+\/[0-9]+$/.test(p.source || '') ? `<button class="btn" data-act="link" data-url="${esc(p.source)}">Пост ${ic('out',14)}</button>` : ''}</div></div>`).join('') : '';
   return `<section class="card2"><div class="c2h"><b>Радар</b><span>${R ? R.channels + ' каналов в базе' : ''}</span></div>
-    <p class="muted" style="margin:0 0 10px">Ищет новые проекты и промокоды в постах каналов из базы.</p>
-    <button class="btn main block" data-act="radarrun">Найти новые проекты</button>
-    ${R ? (items || '<div class="muted" style="margin-top:10px">Кандидатов в очереди нет.</div>') : '<div class="muted" style="margin-top:10px">Загрузка…</div>'}
-    ${promos ? `<h3 class="ctitle" style="margin-top:14px">Промокоды</h3>${promos}` : ''}</section>`;
+    <div class="seg"><button class="${!promoTab ? 'on' : ''}" data-act="radartab" data-key="projects">Проекты${R ? ' · '+R.items.length : ''}</button><button class="${promoTab ? 'on' : ''}" data-act="radartab" data-key="promos">Промокоды${R ? ' · '+R.promos.length : ''}</button></div>
+    ${promoTab ? `<p class="muted" style="margin:0 0 10px">Свежие коды из постов за 14 дней. Проверяй условия и срок в исходном посте, работоспособность не подтверждена.</p>
+      <button class="btn main block" data-act="radarpromos">Найти промокоды</button>
+      ${R ? (promos || '<div class="muted" style="margin-top:10px">Свежих кодов пока нет. Нажми «Найти промокоды».</div>') : '<div class="muted">Загрузка…</div>'}`
+      : `<p class="muted" style="margin:0 0 10px">Новые проекты из каналов. Публикуются только после одобрения.</p>
+      <button class="btn main block" data-act="radarrun">Найти новые проекты</button>
+      ${R ? (items || '<div class="muted" style="margin-top:10px">Кандидатов в очереди нет.</div>') : '<div class="muted" style="margin-top:10px">Загрузка…</div>'}`}</section>`;
 }
 function profileView() {
   const P = S.profile;
@@ -941,6 +964,16 @@ const actions = {
     box.addEventListener('click', ev => { if (ev.target.tagName !== 'IMG') box.remove(); });
     document.body.appendChild(box);
     const row = box.firstChild; row.scrollLeft = (+el.dataset.i) * row.clientWidth;
+  },
+  radartab(el) { S.radarTab = el.dataset.key === 'promos' ? 'promos' : 'projects'; render(); },
+  async radarpromos(el) {
+    el.disabled = true; el.textContent = 'Ищу коды…';
+    try {
+      const r = await api('/radar/promos/refresh', { method: 'POST' });
+      S.radar = await api('/radar');
+      toast(r.promos.length ? `Найдено кодов: ${r.promos.length}` : 'Свежих кодов пока нет');
+    } catch (e) { toast(e.message); }
+    render();
   },
   async radarrun(el) {
     el.disabled = true; el.textContent = 'Ищу…';

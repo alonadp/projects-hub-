@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import blocklist, config, db, identity, pageintel, risk, services, siteinfo, webintel
+from . import blocklist, config, db, identity, pageintel, risk, services, siteinfo, terms, webintel
 
 log = logging.getLogger("check")
 CACHE_H = 12
@@ -151,7 +151,7 @@ async def _collect(url: str, key: str, name: str) -> dict:
         rk = {**rk, "level": "unknown"}
     return {
         "url": url, "key": key, "name": name, "risk": rk, "domain": risk.domain_info(url, created, now), "ssl_state": ssl_state,
-        "ext": ext, "site": site, "blocklist": bl if bl and bl.get("hit") else None,
+        "ext": ext, "site": site, "terms": terms.inspect(site, web), "blocklist": bl if bl and bl.get("hit") else None,
         "status": st, "ts": now,
         "reachable": bool(text) if not is_tg else None,
     }
@@ -204,6 +204,12 @@ def to_text(r: dict) -> str:
     for x in rk["reasons"][:5]:
         lines.append(f"{'⚠️' if x['bad'] else 'ℹ️' if x.get('info') else '✅'} {e(x['t'])}")
     w = (r.get("ext") or {}).get("web")
+    conditions = r.get("terms") or terms.inspect(r.get("site"), w)
+    if conditions["investment"] != "unknown":
+        lines.append(f"Условия входа: {e(conditions['investment_label'])}.")
+    if rate := conditions.get("high_return"):
+        daily = f"{rate['daily_percent']:g}".replace(".", ",")
+        lines.append(f"⚠️ Обещание высокой доходности: ≈ {daily}% в сутки без капитализации. Это заявленная, не подтверждённая доходность; не доказательство скама.")
     if w and w.get("search_failed"):
         lines.append("\n⚠️ Поисковик с сервера не ответил, отзывы в сети проверить не удалось. Попробуй позже, эта проверка не списана.")
     elif w:

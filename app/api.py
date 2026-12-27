@@ -704,8 +704,8 @@ def _admin(user):
 async def radar_list(user=Depends(current_user)):
     from . import radar, tgindex
     _admin(user)
-    promos = await db.q("SELECT code, service, url, context, chans, last_ts FROM promo_codes ORDER BY chans DESC, last_ts DESC LIMIT 30")
-    return {"items": await radar.queue(), "promos": [dict(r) for r in promos], "channels": await tgindex.count()}
+    promos = await radar.promo_list()
+    return {"items": await radar.queue(), "promos": promos, "channels": await tgindex.count()}
 
 
 @router.post("/radar/run")
@@ -714,6 +714,14 @@ async def radar_run(user=Depends(current_user)):
     _admin(user)
     res = await asyncio.wait_for(radar.run(), timeout=100)
     return {"found": res["found"], "created": res["created"], "items": await radar.queue()}
+
+
+@router.post("/radar/promos/refresh")
+async def radar_promos_refresh(user=Depends(current_user)):
+    from . import radar
+    _admin(user)
+    await radar.collect_promos()
+    return {"promos": await radar.promo_list()}
 
 
 @router.post("/radar/{pid}/{action}")
