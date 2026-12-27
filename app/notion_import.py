@@ -5,7 +5,7 @@ import io
 import re
 import time
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from urllib.parse import urlsplit
 
 import httpx
@@ -131,6 +131,10 @@ async def _audit(client, row):
                          if s["tone"] in ("neg", "mixed", "pos") and POST.fullmatch(s["url"]))
     if report["neg30"] or report["neg"] >= 2 or report["scheme"]:
         return {"state": "risk", "reason": "Есть тревожные упоминания в базе каналов; нужна отдельная проверка", "mentions": report["found"], "evidence": sources}
+    cutoff = (datetime.now(timezone.utc).date() - timedelta(days=60)).isoformat()
+    if (not row["date"] or row["date"] < cutoff) and not report["pos60"]:
+        return {"state": "uncertain", "reason": "Страница доступна, но новых независимых сведений об активности за 60 дней нет",
+                "mentions": report["found"], "evidence": sources}
     return {"state": "reachable", "reason": "Публичная страница отвечает; независимые выплаты не подтверждены", "mentions": report["found"], "evidence": sources}
 
 
@@ -201,51 +205,76 @@ async def _add(row, result, admin_id, source_text=""):
         (row["name"], category, short[:120], description, url, admin_id, now, 1, now,
          "Публичная страница отвечает. Выплаты не подтверждены.", now),
     )
-    # Preserve the exact owner-supplied referral link; don't overwrite existing rules.
-    await db.run("INSERT OR IGNORE INTO ref_rules(key,link) VALUES(?,?)", (ingest.rule_key(url), url))
     return pid
 
 
+async def review_queue():
+    """Only successfully checked, pending projects from the last Notion import."""
+    return await db.q("""SELECT p.*,n.post_date,n.source,n.reason,n.mentions FROM notion_review n
+                         JOIN projects p ON p.id=n.project_id WHERE p.status='pending'
+                         ORDER BY n.post_date DESC,p.id LIMIT 10""")
+
+
 async def run(rows, admin_id, progress=None):
-    """Audit all rows; only reachable, non-flagged entries become pending cards."""
-    have = {_match_key(p["url"]) for p in await db.q("SELECT url FROM projects")}
-    seen = set()
-    results = []
-    todo = []
+    """Check every unique eligible row, including existing projects; preserve moderation decisions."""
+    seen, results, todo, queue = set(), [], [], []
     for row in rows:
         if not row["valid"]:
             results.append({**row, "state": "invalid", "reason": "Некорректное название или ссылка", "mentions": 0})
             continue
         key = _match_key(row["url"])
-        if key in have or key in seen:
-            results.append({**row, "state": "duplicate", "reason": "Уже есть в базе или таблице", "mentions": 0})
+        if key in seen:
+            results.append({**row, "state": "duplicate", "reason": "Повтор в таблице; оставлена самая свежая ссылка", "mentions": 0})
             continue
         seen.add(key)
-        # Financial/referral offers need a different review from earning mini-apps.
+        changed = await ingest.save_project_ref(row["url"])
+        row = {**row, "ref_fixed": changed}
         if row["category"] in ("Банк", "Криптокарта"):
             results.append({**row, "state": "manual", "reason": "Банковский/карточный продукт; нужна отдельная проверка условий", "mentions": 0})
             continue
         todo.append(row)
-    sources = await _source_texts(todo)
-    sem = asyncio.Semaphore(4)
-    async with httpx.AsyncClient() as client:
-        async def guarded(row):
-            async with sem:
-                try:
-                    return row, await _audit(client, row)
-                except Exception:
-                    return row, {"state": "uncertain", "reason": "Ошибка проверки; повторить вручную", "mentions": 0}
-        for i in range(0, len(todo), 12):
-            for row, result in await asyncio.gather(*(guarded(r) for r in todo[i:i+12])):
-                if result["state"] == "reachable":
-                    pid = await _add(row, result, admin_id, sources.get(row["source"], ""))
-                    if pid:
-                        result.update(state="pending", pid=pid)
-                    else:
-                        result.update(state="duplicate", reason="Уже появилась карточка; не перезаписываем")
-                results.append({**row, **result})
-            if progress and (i == 0 or i + 12 >= len(todo) or (i + 12) % 60 == 0):
-                await progress(len(results), len(rows))
+    if todo:
+        sources = await _source_texts(todo)
+        sem = asyncio.Semaphore(4)
+        async with httpx.AsyncClient() as client:
+            async def guarded(row):
+                async with sem:
+                    try:
+                        return row, await _audit(client, row)
+                    except Exception:
+                        return row, {"state": "uncertain", "reason": "Ошибка проверки; повторить вручную", "mentions": 0}
+            for i in range(0, len(todo), 12):
+                for row, result in await asyncio.gather(*(guarded(r) for r in todo[i:i+12])):
+                    matches = [p for p in await db.q("SELECT id,url,status FROM projects ORDER BY id")
+                               if _match_key(p["url"]) == _match_key(row["url"])]
+                    # Avoid reintroducing a rejected project or changing the status of a published card.
+                    if result["state"] == "reachable":
+                        approved = next((p for p in matches if p["status"] == "approved"), None)
+                        pending = next((p for p in matches if p["status"] == "pending"), None)
+                        if approved:
+                            result.update(state="approved", pid=approved["id"])
+                        elif pending:
+                            result.update(state="pending_existing", pid=pending["id"])
+                        elif matches:
+                            result.update(state="rejected", pid=matches[0]["id"])
+                        else:
+                            pid = await _add(row, result, admin_id, sources.get(row["source"], ""))
+                            if pid:
+                                result.update(state="pending", pid=pid)
+                            else:
+                                result.update(state="uncertain", reason="Карточка появилась параллельно; повторить импорт")
+                        if result["state"] in ("pending", "pending_existing"):
+                            queue.append((result["pid"], row["date"], row["source"], result["reason"], result["mentions"]))
+                    elif matches:
+                        result["pid"] = matches[0]["id"]
+                        result["reason"] += "; статус существующей карточки не менялся"
+                    results.append({**row, **result})
+                if progress and (i == 0 or i + 12 >= len(todo) or (i + 12) % 60 == 0):
+                    await progress(len(results), len(rows))
+    # Replace review selection only after the complete import, never touch unrelated Radar cards.
+    await db.run("DELETE FROM notion_review")
+    for args in queue:
+        await db.run("INSERT INTO notion_review(project_id,post_date,source,reason,mentions) VALUES(?,?,?,?,?)", args)
     return sorted(results, key=lambda r: r["date"], reverse=True)
 
 
@@ -253,13 +282,14 @@ def report_csv(results):
     """Private review file. Escape Excel formula prefixes in untrusted cells."""
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["Проект", "Дата поста", "Раздел", "Исходный пост", "Статус", "Причина", "Упоминаний", "Ссылки на отзывы из базы (не подтверждены)", "ID карточки"])
-    states = {"pending": "На модерации", "duplicate": "Дубль", "uncertain": "Активность неясна",
+    writer.writerow(["Проект", "Дата поста", "Раздел", "Исходный пост", "Статус", "Причина", "Упоминаний", "Ссылки на отзывы из базы (не подтверждены)", "ID карточки", "Ссылок исправлено"])
+    states = {"pending": "На модерации", "pending_existing": "На модерации (был в базе)",
+              "approved": "Уже опубликован", "rejected": "Ранее отклонён", "duplicate": "Дубль", "uncertain": "Активность неясна",
               "risk": "Нужна проверка риска", "invalid": "Ошибка ссылки", "manual": "Отдельная проверка"}
     def safe(v):
         s = str(v)
         return "'" + s if s.lstrip().startswith(("=", "+", "-", "@")) else s
     for r in results:
         writer.writerow([safe(v) for v in (r["name"], r["date"], r["category"], r["source"], states[r["state"]],
-                                            r["reason"], r.get("mentions", 0), r.get("evidence", ""), r.get("pid", ""))])
+                                            r["reason"], r.get("mentions", 0), r.get("evidence", ""), r.get("pid", ""), r.get("ref_fixed", 0))])
     return out.getvalue().encode("utf-8-sig")
