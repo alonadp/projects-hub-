@@ -16,7 +16,7 @@ const S = {
   tab: 'catalog', me: null, cats: [],
   section: null, cat: 'all', sort: 'trust', q: '', flt: {},
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
-  deals: {}, dealSection: 'vibe', radarTab: 'projects',
+  deals: {}, dealSection: 'vibe', dealsEnabled: false, radarTab: 'projects', promoQuery: '', promoSearch: null,
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null, live: null, liveFilter: "all", watch: {},
 };
@@ -822,18 +822,22 @@ function radarBlock() {
   const items = R ? R.items.map(i => `<div class="cb" style="margin:8px 0;padding:10px 0;border-bottom:1px solid var(--line)"><div class="ch"><b>${esc(i.name)}</b><span>каналов: ${i.chans}</span></div>
       <div class="muted" style="font-size:12.5px;overflow-wrap:anywhere;word-break:normal">${esc(i.short_desc || '')}<br>${esc(i.url)}</div>
       <div class="two" style="margin-top:8px"><button class="btn main" data-act="radarok" data-id="${i.id}">Одобрить</button><button class="btn" data-act="radarno" data-id="${i.id}">Отклонить</button></div></div>`).join('') : '';
-  const promos = R ? R.promos.map(p => `<div class="box" style="margin:10px 0">
+  const promoRows = S.promoSearch ? S.promoSearch.promos : (R ? R.promos : []);
+  const promos = promoRows.map(p => `<div class="box" style="margin:10px 0">
       <div class="rrow"><span class="hint">Код · не проверен</span><span class="hint">${ago(p.last_ts)}</span></div>
       <b style="display:block;color:var(--accent);font-size:23px;overflow-wrap:anywhere">${esc(p.code)}</b>
-      <div class="hint" style="overflow-wrap:anywhere">${esc(p.service || 'Сервис не определён')} · каналов: ${p.chans}</div>
+      <div class="hint" style="overflow-wrap:anywhere">${esc(p.service || 'Сервис не определён')} · каналов: ${p.chans}${p.match ? ' · '+esc(p.match) : ''}</div>
       <p class="desc" style="margin:8px 0;overflow-wrap:anywhere;word-break:normal">${esc(p.context)}</p>
       <div class="two"><button class="btn main" data-act="copycode" data-code="${esc(p.code)}">${ic('copy',16)} Копировать</button>
-      ${/^https:\/\/t\.me\/[A-Za-z0-9_]+\/[0-9]+$/.test(p.source || '') ? `<button class="btn" data-act="link" data-url="${esc(p.source)}">Пост ${ic('out',14)}</button>` : ''}</div></div>`).join('') : '';
+      ${/^https:\/\/t\.me\/[A-Za-z0-9_]+\/[0-9]+$/.test(p.source || '') ? `<button class="btn" data-act="link" data-url="${esc(p.source)}">Пост ${ic('out',14)}</button>` : ''}</div></div>`).join('');
   return `<section class="card2"><div class="c2h"><b>Радар</b><span>${R ? R.channels + ' каналов в базе' : ''}</span></div>
     <div class="seg"><button class="${!promoTab ? 'on' : ''}" data-act="radartab" data-key="projects">Проекты${R ? ' · '+R.items.length : ''}</button><button class="${promoTab ? 'on' : ''}" data-act="radartab" data-key="promos">Промокоды${R ? ' · '+R.promos.length : ''}</button></div>
     ${promoTab ? `<p class="muted" style="margin:0 0 10px">Свежие коды из постов за 14 дней. Проверяй условия и срок в исходном посте, работоспособность не подтверждена.</p>
-      <button class="btn main block" data-act="radarpromos">Найти промокоды</button>
-      ${R ? (promos || '<div class="muted" style="margin-top:10px">Свежих кодов пока нет. Нажми «Найти промокоды».</div>') : '<div class="muted">Загрузка…</div>'}`
+      <label class="f"><span>Найти код для приложения</span><input id="promo_query" maxlength="80" placeholder="Название или @бот" value="${esc(S.promoQuery)}" autocomplete="off"></label>
+      <button class="btn main block" data-act="promosearch">Искать по названию</button>
+      <button class="btn block" style="margin-top:6px" data-act="radarpromos">Все свежие промокоды</button>
+      ${S.promoSearch ? `<div class="hint" style="margin:8px 0">Поиск: ${esc(S.promoSearch.query)} · найдено кодов: ${promoRows.length} · проверено совпавших постов: ${S.promoSearch.checked}${S.promoSearch.public_attempted ? ' · попытка поиска в публичных постах' : ' · база каналов'}</div>` : ''}
+      ${R ? (promos || '<div class="muted" style="margin-top:10px">' + (S.promoSearch ? 'Свежих кодов для этого запроса не найдено. Попробуй @бот или точное название.' : 'Свежих кодов пока нет. Нажми «Все свежие промокоды».') + '</div>') : '<div class="muted">Загрузка…</div>'}`
       : `<p class="muted" style="margin:0 0 10px">Новые проекты из каналов. Публикуются только после одобрения.</p>
       <button class="btn main block" data-act="radarrun">Найти новые проекты</button>
       ${R ? (items || '<div class="muted" style="margin-top:10px">Кандидатов в очереди нет.</div>') : '<div class="muted" style="margin-top:10px">Загрузка…</div>'}`}</section>`;
@@ -881,7 +885,9 @@ function render() {
   if (inProject) {
     view.innerHTML = projectShell(); paintProject(); paintComments(); paintComposer();
   } else {
-    $('#tabs').innerHTML = TABS.map(([k, n]) => `<button class="${(S.tab === k || (S.tab === 'live' && k === 'catalog')) ? 'on' : ''}" data-act="tab" data-key="${k}">
+    const tabs = TABS.filter(([k]) => k !== 'deals' || S.dealsEnabled);
+    $('#tabs').style.gridTemplateColumns = `repeat(${tabs.length},1fr)`;
+    $('#tabs').innerHTML = tabs.map(([k, n]) => `<button class="${(S.tab === k || (S.tab === 'live' && k === 'catalog')) ? 'on' : ''}" data-act="tab" data-key="${k}">
       ${ic('t_' + k, 24)}${n}</button>`).join('');
     const home = S.tab === 'catalog' && !S.section;
     view.innerHTML = { catalog: catalogView, deals: dealsView, feed: feedView, fav: favView, rating: ratingView, profile: profileView, live: liveView }[S.tab]();
@@ -966,7 +972,17 @@ const actions = {
     const row = box.firstChild; row.scrollLeft = (+el.dataset.i) * row.clientWidth;
   },
   radartab(el) { S.radarTab = el.dataset.key === 'promos' ? 'promos' : 'projects'; render(); },
+  async promosearch(el) {
+    const q = ($('#promo_query') || {}).value?.trim() || '';
+    if (q.length < 3) return toast('Введи название или @бот');
+    S.promoQuery = q;
+    el.disabled = true; el.textContent = 'Ищу коды…';
+    try { S.promoSearch = await api('/radar/promos/search', { method: 'POST', body: {query:q} }); }
+    catch(e) { S.promoSearch = null; toast(e.message); }
+    render();
+  },
   async radarpromos(el) {
+    S.promoSearch = null; S.promoQuery = '';
     el.disabled = true; el.textContent = 'Ищу коды…';
     try {
       const r = await api('/radar/promos/refresh', { method: 'POST' });
@@ -1113,7 +1129,7 @@ const me0Quiz = () => !S.quiz;
 (async function boot() {
   try {
     const me = await api('/me');
-    S.me = me.user; S.cats = me.categories; S.me_bot = me.bot; SIMPLE = me.simple !== false;
+    S.me = me.user; S.cats = me.categories; S.me_bot = me.bot; SIMPLE = me.simple !== false; S.dealsEnabled = me.deals_enabled === true;
     if (!me.quiz) S.quiz = { step: 0, a: {} };  // первый вход: сначала вопросы
   } catch (e) {
     $('#tabs').hidden = true;
