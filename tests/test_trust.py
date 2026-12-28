@@ -49,6 +49,21 @@ class Trust(unittest.IsolatedAsyncioTestCase):
                          url="https://site.example", domain_created=0, ssl_state=0)
         self.assertIn("3 из 6 отзывов о выплатах негативные", [x["t"] for x in r["reasons"]])
 
+    async def test_quick_unknown_never_means_safe(self):
+        with mock.patch("app.tgindex.search", new=mock.AsyncMock(return_value=[])), \
+             mock.patch("app.monitor.probe", new=mock.AsyncMock(return_value=(True, 2, 200))):
+            r = await check.run_quick("https://t.me/demo_bot", 5)
+        self.assertEqual(r["status"], "unknown")
+        self.assertTrue(r["quick"])
+        self.assertIn("Подтверждённых выплат в каталоге нет", " ".join(r["facts"]))
+
+    async def test_experience_screenshot_is_not_payout_proof(self):
+        pid = await db.run("INSERT INTO projects(name,category,short_desc,url,status,created_at) VALUES('demo','tasks','d','https://t.me/demo_bot','approved',0)")
+        await db.run("INSERT INTO proofs(project_id,user_id,file,kind,status,created_at) VALUES(?,5,'demo.png','experience','approved',0)", (pid,))
+        self.assertEqual((await services.get_project(pid, 5))["proofs"], 0)
+        await db.run("INSERT INTO proofs(project_id,user_id,file,kind,status,created_at) VALUES(?,5,'paid.png','payout','approved',0)", (pid,))
+        self.assertEqual((await services.get_project(pid, 5))["proofs"], 1)
+
     def test_post_tricks_are_found(self):
         post = "Успей! Осталось 5 мест. Гарантированный доход $100 в день без риска. Пополни депозит от 10$ и приглашай друзей."
         keys = {x["key"] for x in lapsha.analyze(post, ["https://t.me/bot?start=ref_1"])}
