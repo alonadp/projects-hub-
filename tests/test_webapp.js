@@ -12,7 +12,7 @@ S.items=[{id:1,name:'Демо',short_desc:'<>',category:'tasks',up:1,down:0,paid
 S.live={ts:1700000000,items:[{id:1,name:'Демо',state:'alert',label:'Новые жалобы',signal_ts:1699999990,proof_ts:0,complaints:1,watching:false,signals:[{label:'Проблема',note:'<script>alert(1)</script>',ts:1699999990}]}],pending:[]};
 `,ctx);
 const home=vm.runInContext('homeView()',ctx);
-assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'));assert(home.includes('Проекты для заработка'));assert(home.includes('id="q"'));assert(home.includes('Выплаты не подтверждены'));assert(home.includes('Мин. вывод'));assert(home.includes('Без вложений'));
+assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'));assert(home.includes('Проекты для заработка'));assert(home.includes('id="q"'));assert(home.includes('Выплаты не подтверждены'));assert(!home.includes('Мин. вывод: не указан'));assert(home.includes('Без вложений'));
 const live=vm.runInContext('liveView()',ctx);
 assert(live.includes('signalpoint alert'));assert(live.includes('Отчёт')===false);assert(live.includes('Новые жалобы'));assert(live.includes('&lt;script&gt;'));assert(!live.includes('<script>alert(1)</script>'));
 console.log('Home and live radar templates render, and escape untrusted notes.');
@@ -92,3 +92,7 @@ assert(attached);assert.equal(flightNode.style.width,'320px');
 assert(Math.abs(parseFloat(coords['--flight-ts'])-94/320)<.001);
 assert.equal(coords['--flight-cs'],'0.475');
 console.log('Scout transition uses actual image geometry, center and header coordinates.');
+
+const deck=vm.runInContext('radarDeckHtml(S.items)',ctx);
+assert(deck.includes('radar-flying-card'));assert(deck.includes('data-project="1"'));assert(deck.includes('Демо'));assert(entry.includes('id="radar-scene"'));assert(entry.includes('Радар проектов'));
+console.log('Distinct radar stage renders actual projects, no invented names.');

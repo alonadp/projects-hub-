@@ -506,3 +506,55 @@ body.entry-open{overflow:hidden}
 .catalog-toggle.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .catalog-select select:focus-visible,.catalog-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(min-width:400px){.catalog-select select,.catalog-toggle{font-size:12.5px;padding-left:11px}.catalog-toggle{padding-right:11px}}
+
+/* The middle frame: actual project cards fly across the radar, then land in the catalog. */
+.radar-scene[hidden]{display:none}
+.radar-scene{position:fixed;inset:0;z-index:999;background:#08090d;color:var(--txt);overflow:hidden;isolation:isolate}
+.radar-inner{height:100%;max-width:520px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 22px 0;display:flex;flex-direction:column;position:relative}
+.radar-inner h2{font:800 clamp(25px,7vw,37px)/1.12 var(--display);letter-spacing:-.055em;margin:clamp(16px,4vh,28px) 0 3px}
+.radar-stage-art{position:relative;flex:none;height:clamp(118px,25vh,210px);width:100%;margin:0 auto;isolation:isolate;animation:radar-scout-rise .5s .12s cubic-bezier(.2,.8,.22,1) both}
+.radar-stage-cat{position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:contain;object-position:center bottom}
+.radar-stage-rings{position:absolute;top:6%;right:17%;height:86%;aspect-ratio:1;border-radius:50%;border:1px solid #b8ff3c56;background:repeating-radial-gradient(circle,transparent 0 26%,#b8ff3c30 26.5% 27.2%,transparent 28% 43%);overflow:hidden;z-index:0}
+.radar-stage-rings i{position:absolute;inset:0;border-radius:50%;background:conic-gradient(transparent 0 85%,#b8ff3c44 100%);animation:spin360 2.7s linear infinite}
+.radar-stage-rings b{position:absolute;top:16%;right:13%;width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 14px #b8ff3c}
+.radar-stage-arc{position:absolute;z-index:3;left:12%;right:12%;height:20%;bottom:-6%;border-top:2px solid var(--accent);border-radius:50% 50% 0 0;background:#08090d}
+.radar-deck{position:relative;flex:1;min-height:220px;margin:7px -22px 0;perspective:780px;isolation:isolate;overflow:visible}
+.radar-deck:before,.radar-deck:after{content:'';position:absolute;inset:0;z-index:-1;background:repeating-linear-gradient(-16deg,transparent 0 65px,#b8ff3c0b 67px 70px,transparent 74px 115px);opacity:.85}
+.radar-deck:after{filter:blur(6px);transform:translateY(16px);opacity:.65}
+.radar-flying-card,.radar-land-card{position:absolute;display:flex;align-items:center;gap:10px;min-height:clamp(48px,9vh,76px);padding:10px 12px;border:1px solid #484d4a;border-radius:15px;background:linear-gradient(135deg,#23272b,#111318);box-shadow:0 7px 23px #000b,0 0 14px #b8ff3c10;overflow:hidden}
+.radar-flying-card{width:57%;left:var(--left);top:var(--top);z-index:var(--layer,1);transform:rotate(var(--tilt));animation:radar-card-approach .62s calc(110ms + var(--i)*57ms) cubic-bezier(.14,.8,.21,1) both;--tilt:8deg;--from-x:-100vw}
+.radar-flying-card:after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(108deg,transparent 15%,#ffffff0a 37%,transparent 68%)}
+.radar-flying-card .mosaic-ico,.radar-land-card .mosaic-ico{flex:none;width:37px;height:37px;font-size:19px}
+.radar-flying-card>div,.radar-land-card>div{min-width:0;flex:1}
+.radar-flying-card b,.radar-land-card b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:800 clamp(12px,3.6vw,17px)/1.18 var(--display);letter-spacing:-.045em}
+.radar-flying-card small,.radar-land-card small{display:block;font-size:11px;color:#b2b5bf;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px}
+.radar-flying-card>i,.radar-land-card>i{font-style:normal;color:#d0d3cf;font-size:22px;flex:none}
+.radar-slot-0{--left:12%;--top:29%;--tilt:-9deg;--layer:7;--from-x:100vw;width:76%;min-height:clamp(67px,11vh,94px);border-color:#caff3dbb;box-shadow:0 0 3px #caff3d,0 0 22px #caff3d39,0 14px 28px #0009}
+.radar-slot-0 .mosaic-ico{width:45px;height:45px}.radar-slot-0 b{font-size:clamp(15px,4.4vw,22px)}
+.radar-slot-1{--left:3%;--top:4%;--tilt:9deg;--layer:3;--from-x:-100vw}
+.radar-slot-2{--left:54%;--top:0%;--tilt:9deg;--layer:2;--from-x:100vw}
+.radar-slot-3{--left:49%;--top:53%;--tilt:-11deg;--layer:4;--from-x:100vw}
+.radar-slot-4{--left:1%;--top:64%;--tilt:9deg;--layer:3;--from-x:-100vw}
+.radar-slot-5{--left:52%;--top:83%;--tilt:-9deg;--layer:2;--from-x:100vw}
+.radar-slot-6{--left:-2%;--top:88%;--tilt:11deg;--layer:1;--from-x:-100vw}
+@keyframes radar-card-approach{0%{opacity:0;transform:translate3d(var(--from-x),38px,-180px) rotate(calc(var(--tilt) * 2)) scale(.7)}65%{opacity:1}100%{opacity:1;transform:translate3d(0,0,0) rotate(var(--tilt)) scale(1)}}
+@keyframes radar-scout-rise{from{opacity:0;transform:translateY(28px) scale(.89)}to{opacity:1;transform:translateY(0) scale(1)}}
+.entry-to-radar{animation:radar-entry-out .32s ease both;pointer-events:none}
+@keyframes radar-entry-out{to{opacity:0;transform:scale(1.025)}}
+.radar-landing{animation:radar-stage-out .68s ease-in-out both;pointer-events:none}
+.radar-landing .radar-flying-card,.radar-landing .radar-stage-cat{visibility:hidden;animation:none}
+.radar-land-card{position:fixed;z-index:1002;pointer-events:none;transform-origin:center;animation:radar-card-land .64s cubic-bezier(.3,.08,.23,1) both;will-change:transform,opacity}
+@keyframes radar-card-land{0%{opacity:1;transform:translate(0,0) rotate(-5deg) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(var(--land-x),var(--land-y)) rotate(0) scale(var(--land-scale))}}
+@keyframes radar-stage-out{0%,22%{opacity:1}100%{opacity:0}}
+.entry-flight-direct{animation:radar-scout-dock .68s cubic-bezier(.35,.06,.27,1) both}
+@keyframes radar-scout-dock{0%{transform:translate(0,0) scale(1);opacity:1}85%{transform:translate(var(--flight-tx),var(--flight-ty)) scale(var(--flight-ts));opacity:1}100%{transform:translate(var(--flight-tx),var(--flight-ty)) scale(var(--flight-ts));opacity:0}}
+.radar-reveal .mosaic-card:nth-child(-n+7){animation:radar-tile-reveal .65s ease-out both}
+@keyframes radar-tile-reveal{0%,40%{opacity:0;transform:translateY(9px)}100%{opacity:1;transform:translateY(0)}}
+/* Compact map cards: details and full terms live in the project itself. */
+.mosaic-card{gap:1px;padding:9px 10px 6px}
+.mosaic-top{min-height:35px}.mosaic-name{min-height:0;padding:3px 0;font-size:clamp(13px,3.65vw,16px)}
+.mosaic-info{margin-top:1px;padding:3px 0;flex:1}.mosaic-pay{font-size:10.5px;line-height:1.2}.mosaic-terms{font-size:10px;line-height:1.2;margin-top:3px}
+.mosaic-actions{padding-top:2px}.mosaic-actions button{min-height:33px}
+@media(max-height:610px){.radar-inner h2{margin:12px 0 0}.radar-stage-art{height:clamp(93px,23vh,145px)}.radar-flying-card{min-height:46px;padding:7px 9px}.radar-slot-0{min-height:62px}.radar-flying-card .mosaic-ico{width:30px;height:30px}}
+@media(prefers-reduced-motion:reduce){.radar-scene,.radar-land-card{display:none!important}.entry-to-radar,.radar-reveal .mosaic-card{animation:none!important}}
+.radar-playing.entry-transition .brand-scout .brandcat{animation-duration:.68s}

@@ -206,8 +206,8 @@ function mosaicCard(p, index=0) {
     </div>
     <button class="mosaic-name" data-act="open" data-id="${id}">${esc(p.name)} ${vbadge(p,12)}</button>
     <div class="mosaic-cat">${esc(label)} ${dotHtml(p)}</div>
-    <div class="mosaic-info"><div class="mosaic-pay ${warning?'warn':p.proofs?'confirmed':''}">${esc(warning?'Есть сигналы риска':paymentLabel(p))}</div>
-      <div class="mosaic-terms">${esc(investmentLabel(p))}<br>Мин. вывод: ${esc(p.min_out || 'не указан')}</div></div>
+    <div class="mosaic-info"><div class="mosaic-pay ${warning?'warn':p.proofs?'confirmed':''}">${esc(warning?'Есть сигналы риска':p.proofs?'Скрины выплат · '+p.proofs:p.paid?'Отзывы о выплатах · '+p.paid:'Выплаты не подтверждены')}</div>
+      ${p.min_out || p.invest==='none'?`<div class="mosaic-terms">${p.invest==='none'&&!['mixed','required','deposit'].includes(p.terms&&p.terms.investment)?'Без вложений · ':''}${p.min_out?'Мин. вывод: '+esc(p.min_out):'заявлено'}</div>`:''}</div>
     <div class="mosaic-actions"><button data-act="tilecheck" data-id="${id}" aria-label="Проверить ${esc(p.name)}">${ic('shield',13)} Проверить</button><button data-act="tilereviews" data-id="${id}" aria-label="Обсуждение ${esc(p.name)}">${ic('chat',13)} Отзывы <small>${p.comments || 0}</small></button></div>
   </article>`;
 }
@@ -943,7 +943,7 @@ const actions = {
   },
   tilecheck(el) {const p=(S.items||[]).find(x=>x.id===+el.dataset.id);if(p) checkSheet(p.url);},
   tilereviews(el) {return openProject(+el.dataset.id,true);},
-  welcome() {S.tab='catalog';S.section=null;render();window.scrollTo(0,0); startEntry(true);},
+  welcome() {S.tab='catalog';S.section=null;S.q='';S.cat='all';S.flt={};S.sort='new';render();window.scrollTo(0,0); startEntry(true);},
   deepcheck(el) {return deepCheck(el.dataset.url);},
   homecheck() { checkSheet(($('#home_check') || {}).value || ''); },
   checksheetproject() { checkSheet(S.project.url); },
@@ -1164,8 +1164,66 @@ document.addEventListener('keydown', ev => {
 });
 if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); else if (S.tab === 'live') actions.tab({dataset:{key:'catalog'}}); else if (S.section) actions.home(); });
 
+/* Full radar cinematic: real catalogue items fly in and land in their own tiles. */
+function radarDeckHtml(list) {
+  return list.slice(0,7).map((p,i)=>{
+    const cat=S.cats.find(c=>c.key===p.category);
+    return `<div class="radar-flying-card radar-slot-${i}" data-project="${Number(p.id)}" style="--tile-color:${color(p.name)};--i:${i}">
+      <span class="mosaic-ico">${IC[p.category]?ic(p.category,26):esc(p.name.charAt(0).toUpperCase())}</span>
+      <div><b>${esc(p.name)}</b><small>${esc(cat?cat.name:'Проект')}</small></div><i>›</i>
+    </div>`;
+  }).join('');
+}
+function landRadarCards(stage) {
+  const flying=Array.from(stage.querySelectorAll('.radar-flying-card'));
+  const ghosts=[];
+  for(const card of flying){
+    const id=Number(card.dataset.project);
+    const dest=Number.isFinite(id)?document.querySelector(`.mosaic-card[data-id="${id}"]`):null;
+    const src=card.getBoundingClientRect();
+    if(src.width<1||src.height<1)continue;
+    const end=dest?dest.getBoundingClientRect():null;
+    const targetVisible=end&&end.top<window.innerHeight&&end.bottom>0;
+    const dx=targetVisible?end.left+end.width/2-src.left-src.width/2:0;
+    const dy=targetVisible?end.top+end.height/2-src.top-src.height/2:window.innerHeight-src.top+25;
+    const ghost=card.cloneNode(true);
+    ghost.className='radar-land-card';
+    ghost.setAttribute('aria-hidden','true');
+    Object.assign(ghost.style,{left:src.left+'px',top:src.top+'px',width:src.width+'px',height:src.height+'px'});
+    ghost.style.setProperty('--land-x',dx+'px');ghost.style.setProperty('--land-y',dy+'px');
+    ghost.style.setProperty('--land-scale',targetVisible?String(end.width/src.width):'.65');
+    document.body.appendChild(ghost);ghosts.push(ghost);
+  }
+  return ghosts;
+}
+function playRadarScene(scene,finish) {
+  const stage=$('#radar-scene'),deck=$('#radar-deck');
+  const projects=filtered();
+  if(!stage||!deck||!projects.length)return false;
+  stage.classList.remove('radar-landing');deck.innerHTML=radarDeckHtml(projects);
+  stage.hidden=false;
+  document.body.classList.add('radar-playing');
+  scene.classList.add('entry-to-radar');
+  // The deck is deliberately visible as a distinct, short cinematic beat.
+  setTimeout(()=>{scene.hidden=true;},320);
+  setTimeout(()=>{
+    const ghosts=landRadarCards(stage);
+    const cat=entryFlight(stage,$('.brandcat'),true);
+    if(cat)document.body.classList.add('entry-transition');
+    stage.classList.add('radar-landing');
+    document.body.classList.add('radar-reveal');
+    setTimeout(()=>{
+      ghosts.forEach(el=>el.remove());if(cat)cat.remove();
+      stage.hidden=true;stage.classList.remove('radar-landing');deck.innerHTML='';
+      document.body.classList.remove('radar-playing');document.body.classList.remove('radar-reveal');
+      finish(false);
+    },690);
+  },1230);
+  return true;
+}
+
 /* Real image transition: shrink into a centered scout, then dock into the header. */
-function entryFlight(scene, target) {
+function entryFlight(scene, target,direct=false) {
   const source=scene.querySelector('.entry-cat:not(.entry-blink)');
   if(!source || !source.complete || !source.naturalWidth) return null;
   function imageBox(el,bottom) {
@@ -1181,7 +1239,7 @@ function entryFlight(scene, target) {
   const scale=Math.min(1,190/from.height);
   const tx=to?to.left+to.width/2:center.x,ty=to?to.top+to.height/2:center.y;
   const endScale=to?to.width/from.width:scale;
-  const flight=document.createElement('div');flight.className='entry-flight';flight.setAttribute('aria-hidden','true');
+  const flight=document.createElement('div');flight.className='entry-flight'+(direct?' entry-flight-direct':'');flight.setAttribute('aria-hidden','true');
   const img=source.cloneNode(false);img.className='';flight.appendChild(img);
   Object.assign(flight.style,{left:from.left+'px',top:from.top+'px',width:from.width+'px',height:from.height+'px'});
   for(const [k,v] of Object.entries({'--flight-cx':(center.x-cx)+'px','--flight-cy':(center.y-cy)+'px','--flight-cs':String(scale),'--flight-tx':(tx-cx)+'px','--flight-ty':(ty-cy)+'px','--flight-ts':String(endScale)})) flight.style.setProperty(k,v);
@@ -1197,7 +1255,7 @@ function startEntry(force=false) {
   if(!force && (params.get('p') || /^p_\d+$/.test(ref))) return;
   const key='radar-welcome-v2-'+((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id)||'local');
   try { if(!force && window.localStorage.getItem(key)) return; } catch (_) {}
-  scene.classList.remove('entry-leaving');scene.hidden=false;
+  scene.classList.remove('entry-leaving');scene.classList.remove('entry-to-radar');scene.hidden=false;
   document.body.classList.add('entry-open');
   ['#view','#tabs','#composer'].forEach(sel=>{const e=$(sel);if(e)e.inert=true;});
   let leaving=false;
@@ -1208,18 +1266,22 @@ function startEntry(force=false) {
     try {window.localStorage.setItem(key,'1');} catch (_) {}
     document.removeEventListener('keydown',onEscape); start.removeEventListener('click',leave);
     const reduced=window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let flight=null;
     const target=$('.brandcat');
-    const flight=reduced?null:entryFlight(scene,target);
-    if(flight)document.body.classList.add('entry-transition');
-    scene.classList.add('entry-leaving');
-    const finish=()=>{
-      scene.hidden=true; start.disabled=false; S.revealMosaic=!reduced;
+    const finish=(reveal=!reduced)=>{
+      scene.hidden=true; start.disabled=false; S.revealMosaic=reveal;
       if(flight)flight.remove();
       document.body.classList.remove('entry-open');document.body.classList.remove('entry-transition');
       ['#view','#tabs','#composer'].forEach(sel=>{const e=$(sel);if(e)e.inert=false;});
       if(S.me && S.tab==='catalog' && S.pid==null) render();
     };
-    if(reduced)finish();else setTimeout(finish,900);
+    if(reduced){finish(false);return;}
+    if(playRadarScene(scene,finish))return;
+    // No real rows yet: never invent project names. Open the catalog normally.
+    flight=entryFlight(scene,target);
+    if(flight)document.body.classList.add('entry-transition');
+    scene.classList.add('entry-leaving');
+    setTimeout(finish,900);
   }
   start.disabled=false; start.addEventListener('click',leave);
   document.addEventListener('keydown',onEscape);
