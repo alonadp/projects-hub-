@@ -172,9 +172,8 @@ function matchHtml() {
 }
 
 /* ───────── рендер вкладок ───────── */
-const SORTS = [['trust', 'По доверию'], ['new', 'Новые'], ['popular', 'Популярные'], ['discussed', 'Обсуждаемые']];
+const SORTS = [['new', 'Новые'], ['popular', 'Популярные'], ['discussed', 'Обсуждаемые']];
 const sorters = {
-  trust: (a, b) => b.trust - a.trust || b.up - a.up,
   new: (a, b) => b.created_at - a.created_at,
   popular: (a, b) => (b.favs * 2 + b.up) - (a.favs * 2 + a.up),
   discussed: (a, b) => b.comments - a.comments,
@@ -186,12 +185,8 @@ function filtered() {
     .filter(p => !tile || tile.test(p))
     .filter(p => S.cat === 'all' || p.category === S.cat)
     .filter(p => !S.flt.none || (p.invest === 'none' && !['mixed','deposit','required'].includes(p.terms && p.terms.investment)))
-    .filter(p => !S.flt.ua || p.geo === 'ua' || p.geo === 'world')
-    .filter(p => !S.flt.paid || p.proofs > 0 || p.paid > 0)
-    .filter(p => !S.flt.proof || p.proofs > 0)
-    .filter(p => !S.flt.fast || /быстр|мгнов|instant|минут/i.test(p.pay_speed || ''))
     .filter(p => !q || [p.name,p.short_desc,p.description,p.url].some(x => String(x || '').toLowerCase().includes(q)))
-    .sort(sorters[S.sort]);
+    .sort(sorters[S.sort] || sorters.new);
 }
 /* разделы на главном экране: c — цвет точки и цифры */
 const TILES = [
@@ -218,7 +213,7 @@ function mosaicCard(p, index=0) {
 }
 function homeView() {
   return `
-  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Проекты для заработка</div></div><div class="brand-scout" aria-hidden="true"><img class="brandcat" src="/scout-cat.webp" alt="" width="760" height="950"><span></span></div></header>
+  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Проекты для заработка · отзывы</div></div><div class="brand-scout" aria-hidden="true"><img class="brandcat" src="/scout-cat.webp" alt="" width="760" height="950"><span></span></div></header>
   ${catalogFilters(false)}
   <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>
@@ -238,16 +233,14 @@ function sosSheet() {
     </ul><p class="muted">Потом сохрани скриншоты и напиши в киберполицию (cyberpolice.gov.ua). Не плати тем, кто обещает вернуть деньги.</p>`);
 }
 function catalogFilters(tile) {
+  const options = (values, selected) => values.map(([key,name]) => `<option value="${esc(key)}"${key===selected?' selected':''}>${esc(name)}</option>`).join('');
   return `<label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект или бота" value="${esc(S.q)}" autocomplete="off"></label>
-  ${tile ? '' : `<div class="chips">
-    <button class="chip ${S.cat === 'all' ? 'on' : ''}" data-act="cat" data-key="all">Все</button>
-    ${S.cats.map(c => `<button class="chip ${S.cat === c.key ? 'on' : ''}" data-act="cat" data-key="${c.key}">${ic(c.key, 15)} ${esc(c.name)}</button>`).join('')}
-  </div>`}
-  <div class="chips">
-    ${[['none','Без вложений'],['proof','Есть пруфы'],['paid','Есть отзывы о выплатах'],['fast','Быстрый вывод'],['ua','🇺🇦 Доступно в Украине']].map(([k,n])=>`<button class="chip ${S.flt[k]?'on':''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
-  </div>
-  <div class="sorts">${SORTS.map(([k,n])=>`<button class="${S.sort===k?'on':''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}</div>`;
+  <div class="catalog-controls ${tile?'is-section':''}">
+    ${tile?'':`<label class="catalog-select"><select id="catalog-category" aria-label="Категория">${options([['all','Все категории'],...S.cats.map(c=>[c.key,c.name])],S.cat)}</select><span aria-hidden="true">⌄</span></label>`}
+    <button class="catalog-toggle ${S.flt.none?'on':''}" data-act="flt" data-key="none" aria-pressed="${!!S.flt.none}">Без вложений</button>
+    <label class="catalog-select catalog-sort"><select id="catalog-sort" aria-label="Сортировать">${options(SORTS,sorters[S.sort]?S.sort:'new')}</select><span aria-hidden="true">⌄</span></label>
+  </div>`;
 }
 function catalogView() {
   if (!S.section) return homeView();
@@ -256,7 +249,7 @@ function catalogView() {
   ${catalogFilters(tile)}<div id="list">${listHtml()}</div>`;
 }
 function featHtml() {
-  if (!S.featured.length || S.cat !== 'all' || S.q.trim()) return '';
+  if (!S.featured.length || S.cat !== 'all' || S.flt.none || S.q.trim()) return '';
   return `<div class="fhead"><b>Рекомендуем</b><span class="adtag">Реклама</span></div>
     <div class="fscroll">${S.featured.map(p => `<article class="fcard" data-act="open" data-id="${p.id}">
       <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
@@ -997,9 +990,7 @@ const actions = {
   section(el) { S.section = el.dataset.key; S.cat = 'all'; S.q = ''; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
   home() { S.section = null; S.q = ''; S.cat = 'all'; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
   sos: () => { hap(); sosSheet(); },
-  flt(el) { S.flt[el.dataset.key] = !S.flt[el.dataset.key]; hap(); render(); },
-  cat(el) { S.cat = el.dataset.key; hap(); render(); },
-  sort(el) { S.sort = el.dataset.key; hap(); render(); },
+  flt(el) { if(el.dataset.key!=='none')return; S.flt.none=!S.flt.none;hap();render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },
   addproject: () => openSheet(),
   shot(el) {
@@ -1147,6 +1138,16 @@ document.addEventListener('click', async ev => {
   try { await actions[el.dataset.act](el); } catch (e) { toast(e.message); }
 });
 document.addEventListener('change', async ev => {
+  if(ev.target.id==='catalog-category'){
+    const v=ev.target.value;
+    if(v==='all'||S.cats.some(c=>c.key===v)){S.cat=v;hap();render();}
+    return;
+  }
+  if(ev.target.id==='catalog-sort'){
+    const v=ev.target.value;
+    if(SORTS.some(([k])=>k===v)){S.sort=v;hap();render();}
+    return;
+  }
   if (ev.target.id !== 'f_file' || !ev.target.files[0]) return;
   try {
     S.proofImg = await fileToDataUrl(ev.target.files[0]);
