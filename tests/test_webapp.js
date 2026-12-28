@@ -46,6 +46,31 @@ assert(search.includes('CATNICE'));assert(!search.includes('CAT2026'));assert(se
 assert(vm.runInContext("TABS.filter(([k])=>k!=='deals'||S.dealsEnabled).length",ctx)===4);
 
 const quick=vm.runInContext(`quickResultHtml({key:'t.me/demo_bot',status:'warning',warnings:['<script>x</script>'],facts:['Данные'],sources:[]},'t.me/demo_bot')`,ctx);
-assert(quick.includes('Есть тревожные признаки'));assert(quick.includes('cat-alert'));assert(quick.includes('radar-cat.png'));assert(!quick.includes('<script>'));assert(quick.includes('не гарантия безопасности'));
+assert(quick.includes('Есть тревожные признаки'));assert(quick.includes('cat-alert'));assert(quick.includes('scout-cat.webp'));assert(!quick.includes('<script>'));assert(quick.includes('не гарантия безопасности'));
 assert(vm.runInContext('radarCat("scan")',ctx).includes('cat-sweep'));
 console.log('Catalog first, four tabs, quick results and mascot states render.');
+
+assert(home.includes('mosaic-grid'));assert(home.includes('data-act="tilecheck"'));assert(home.includes('data-act="tilereviews"'));assert(home.includes('data-act="tilefav"'));assert(!home.includes('<>'));
+const entry=fs.readFileSync('webapp/index.html','utf8');
+assert(entry.includes('Не копайся'));assert(entry.includes('Отзывы и обсуждения'));assert(entry.includes('Начать'));assert(entry.includes('scout-cat.webp'));
+console.log('Mosaic cards provide check, discussions and favorites; intro has community copy and start CTA.');
+
+// The onboarding must never block the catalog after an explicit start or a deep link.
+function entryHarness({saved=false,reduced=false,query='',force=false}={}) {
+  const timers=[],events={},storage=new Map(saved?[['radar-welcome-v2-local','1']]:[]);
+  const classList={add(){},remove(){}};
+  const scene={hidden:true,style:{setProperty(){}},classList,querySelector:()=>null};
+  const start={disabled:false,addEventListener(k,f){events.start=f;},removeEventListener(){}};
+  const view={inert:false}, tabs={inert:false}, composer={inert:false};
+  const els={'#entry-scene':scene,'#entry-start':start,'#view':view,'#tabs':tabs,'#composer':composer};
+  const cx=vm.createContext({window:{localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},matchMedia:()=>({matches:reduced})},
+    document:{body:{classList},querySelector:s=>els[s]||null,addEventListener(){},removeEventListener(){}},location:{search:query},
+    URLSearchParams,URL,console,setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},clearTimeout(){}});
+  vm.runInContext(source+'\nstartEntry('+force+')',cx);return {scene,view,tabs,composer,start,timers,events,storage};
+}
+let welcome=entryHarness();assert.equal(welcome.scene.hidden,false);assert.equal(welcome.view.inert,true);assert.equal(welcome.timers.length,0);
+welcome.events.start();assert.equal(welcome.storage.get('radar-welcome-v2-local'),'1');assert.equal(welcome.timers[0].ms,560);welcome.timers[0].fn();
+assert(welcome.scene.hidden);assert.equal(welcome.view.inert,false);
+assert(entryHarness({saved:true}).scene.hidden);assert(entryHarness({query:'?p=123'}).scene.hidden);assert(!entryHarness({saved:true,force:true}).scene.hidden);
+let noMotion=entryHarness({reduced:true});assert(!noMotion.scene.hidden);noMotion.events.start();assert(noMotion.scene.hidden);
+console.log('Welcome: explicit Start, persistence, deep link bypass, replay and reduced motion work.');
