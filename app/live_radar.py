@@ -13,7 +13,7 @@ async def snapshot(uid: int) -> dict:
     since = now - FRESH_DAYS * DAY
     projects = await services.list_projects(uid)
     proofs = {r["project_id"]: r for r in await db.q("""SELECT project_id, MAX(created_at) ts, COUNT(*) n
-        FROM proofs WHERE status='approved' GROUP BY project_id""")}
+        FROM proofs WHERE status='approved' AND kind='payout' GROUP BY project_id""")}
     complaints = {r["project_id"]: r for r in await db.q("""SELECT v.project_id, MAX(v.ts) ts, COUNT(*) n
         FROM verdicts v JOIN users u ON u.id=v.user_id WHERE u.is_banned=0 AND v.verdict IN ('unpaid','scam') AND v.ts>=?
         GROUP BY v.project_id""", (since,))}

@@ -337,7 +337,7 @@ async def notify_admins_proof(rid: int) -> None:
         try:
             await bot.send_photo(
                 admin, BufferedInputFile(data, filename=r["file"]),
-                caption=f"🧾 Пруф к <b>{e(p['name'])}</b> от {_who(u)}\n{e(r['note'])}", reply_markup=kb)
+                caption=f"📷 {'Пруф выплаты' if r['kind']=='payout' else 'Скриншот опыта (не пруф выплаты)'} к <b>{e(p['name'])}</b> от {_who(u)}\n{e(r['note'])}", reply_markup=kb)
         except Exception:
             log.exception("proof notify")
 
@@ -382,8 +382,13 @@ async def cb_proof(c: CallbackQuery):
     if not r or r["status"] != "pending":
         return await c.answer("Уже обработано", show_alert=True)
     if action == "ap":
-        await db.run("UPDATE proofs SET status='approved' WHERE id=?", (r["id"],))
-        # пруф = подтверждение, что проект платит
+        changed = await db.run_rc("UPDATE proofs SET status='approved' WHERE id=? AND status='pending'", (r["id"],))
+        if not changed:
+            return await c.answer("Уже обработано", show_alert=True)
+        if r["kind"] != "payout":
+            await notify_users([r["user_id"]], "📷 Твой скриншот опубликован в карточке проекта.", r["project_id"])
+            return await _finish(c, "✅ Принято")
+        # Только пруф выплаты = подтверждение, что проект платит
         await db.run(
             """INSERT INTO verdicts(project_id, user_id, verdict, ts) VALUES(?,?, 'paid', ?)
                ON CONFLICT(project_id, user_id) DO UPDATE SET verdict='paid', ts=excluded.ts""",
@@ -397,7 +402,7 @@ async def cb_proof(c: CallbackQuery):
         await _finish(c, "✅ Принято")
     else:
         await db.run("UPDATE proofs SET status='rejected' WHERE id=?", (r["id"],))
-        await notify_users([r["user_id"]], "Твой пруф не приняли: на скрине должна быть видна выплата.")
+        await notify_users([r["user_id"]], "Скриншот не прошёл модерацию." if r["kind"] != "payout" else "Твой пруф не приняли: на скрине должна быть видна выплата.")
         await _finish(c, "❌ Отклонено")
 
 

@@ -12,7 +12,7 @@ S.items=[{id:1,name:'Демо',short_desc:'<>',category:'tasks',up:1,down:0,paid
 S.live={ts:1700000000,items:[{id:1,name:'Демо',state:'alert',label:'Новые жалобы',signal_ts:1699999990,proof_ts:0,complaints:1,watching:false,signals:[{label:'Проблема',note:'<script>alert(1)</script>',ts:1699999990}]}],pending:[]};
 `,ctx);
 const home=vm.runInContext('homeView()',ctx);
-assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'));assert(home.includes('SCAM'));assert(home.includes('Без принятых пруфов'));
+assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'));assert(home.includes('Проекты для заработка'));assert(home.includes('id="q"'));assert(home.includes('Выплаты не подтверждены'));assert(home.includes('Мин. вывод'));assert(home.includes('Без вложений'));
 const live=vm.runInContext('liveView()',ctx);
 assert(live.includes('signalpoint alert'));assert(live.includes('Отчёт')===false);assert(live.includes('Новые жалобы'));assert(live.includes('&lt;script&gt;'));assert(!live.includes('<script>alert(1)</script>'));
 console.log('Home and live radar templates render, and escape untrusted notes.');
@@ -43,4 +43,9 @@ console.log('Radar shows projects and promo codes in separate tabs with source a
 vm.runInContext(`S.radarTab='promos'; S.promoQuery='PONSCAT'; S.promoSearch={query:'PONSCAT',checked:2,promos:[{code:'CATNICE',context:'PONSCAT',last_ts:1700000000,chans:1,source:'https://t.me/demo_channel/9'}]}`,ctx);
 const search=vm.runInContext('radarBlock()',ctx);
 assert(search.includes('CATNICE'));assert(!search.includes('CAT2026'));assert(search.includes('value="PONSCAT"'));
-assert(vm.runInContext("TABS.filter(([k])=>k!=='deals'||S.dealsEnabled).length",ctx)===5);
+assert(vm.runInContext("TABS.filter(([k])=>k!=='deals'||S.dealsEnabled).length",ctx)===4);
+
+const quick=vm.runInContext(`quickResultHtml({key:'t.me/demo_bot',status:'warning',warnings:['<script>x</script>'],facts:['Данные'],sources:[]},'t.me/demo_bot')`,ctx);
+assert(quick.includes('Есть тревожные признаки'));assert(quick.includes('cat-alert'));assert(quick.includes('radar-cat.png'));assert(!quick.includes('<script>'));assert(quick.includes('не гарантия безопасности'));
+assert(vm.runInContext('radarCat("scan")',ctx).includes('cat-sweep'));
+console.log('Catalog first, four tabs, quick results and mascot states render.');

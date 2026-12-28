@@ -14,7 +14,7 @@ const hap = () => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOcc
 
 const S = {
   tab: 'catalog', me: null, cats: [],
-  section: null, cat: 'all', sort: 'trust', q: '', flt: {},
+  section: null, cat: 'all', sort: 'new', q: '', flt: {},
   items: null, fav: null, feed: null, board: null, boardTab: 'projects',
   deals: {}, dealSection: 'vibe', dealsEnabled: false, radarTab: 'projects', promoQuery: '', promoSearch: null,
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
@@ -111,7 +111,7 @@ IC.t_deals = '<path d="M3 8h18v4H3zM4.5 13h6.5v8H4.5zM13 13h6.5v8H13z"/><path cl
 IC.tg = IC.send; IC.check = IC.tasks; IC.spark = IC.other; IC.t_feed = IC.chat; IC.t_fav = IC.star;
 const ic = (n, sz = 18) => `<svg class="ic" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${IC[n] || ''}</svg>`;
 const catHtml = k => { const c = S.cats.find(x => x.key === k); return c ? `${ic(k, 14)}<span>${esc(c.name)}</span>` : esc(k); };
-const TABS = [['catalog', 'Каталог'], ['deals', 'Халява'], ['feed', 'Лента'], ['fav', 'Избранное'], ['rating', 'Рейтинг'], ['profile', 'Профиль']];
+const TABS = [['catalog', 'Проекты'], ['check', 'Проверка'], ['fav', 'Избранное'], ['profile', 'Профиль']];
 const vbadge = (p, sz = 15) => p.verified ? `<span class="vb" title="Проверено командой">${ic('shield', sz)}</span>` : '';
 const money = n => `${ic('star', 14)} ${n}`;
 const dateStr = ts => new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
@@ -121,15 +121,27 @@ function dotHtml(p) { return `<i class="dot ${p.online === 1 ? 'on' : p.online =
 // без единого отзыва и внешних данных число ничего не значит; фишинг и жалобы показываем всегда
 function noData(p) { return !(p.up + p.down + p.paid + p.unpaid + p.scam + (p.proofs || 0)) && !p.ext && !p.flag && p.online !== 0; }
 function trustRing(p, big) { return `<div class="score ${noData(p) ? 'none' : p.level} ${big ? 'big' : ''}">${noData(p) ? '?' : p.trust}</div>`; }
+function paymentLabel(p) {
+  if (p.proofs > 0) return `Есть принятые скрины выплат · ${p.proofs}`;
+  if (p.unpaid || p.scam) return 'Есть жалобы на выплаты';
+  if (p.paid > 0) return `Отзывы «платит» · ${p.paid}, без пруфов`;
+  return 'Выплаты не подтверждены';
+}
+function investmentLabel(p) {
+  const inv = p.terms && p.terms.investment;
+  if (inv === 'mixed' || inv === 'deposit' || inv === 'required') return p.terms.investment_label || 'Условия вложений неясны';
+  return ({none:'Без вложений (заявлено)',small:'Вложения возможны',required:'Нужны вложения'})[p.invest] || 'Вложения не указаны';
+}
 function card(p) {
   return `<article class="pcard" data-act="open" data-id="${p.id}">
     <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
     <div class="pmain">
       <div class="ptitle"><b>${esc(p.name)}</b>${vbadge(p)}${dotHtml(p)}${p.flag ? '<span class="tag warn">скам?</span>' : p.risk && p.risk.level === 'high' ? '<span class="tag warn">риск</span>' : ''}</div>
-      <div class="pdesc">${esc(p.short_desc)}</div><small class="cardproof">${p.proofs ? `Пруфы от ${p.proofs} участн.` : 'Без принятых пруфов'}</small>
+      <div class="pdesc">${esc(p.short_desc)}</div><small class="cardproof ${p.proofs ? 'hasproof' : ''}">${esc(paymentLabel(p))}</small>
+      <div class="cardfacts"><span>${esc(investmentLabel(p))}</span><span>Мин. вывод: ${esc(p.min_out || 'не указан')}</span></div>
       <div class="pmeta"><span class="mc">${catHtml(p.category)}</span><i>·</i><span class="mc">${ic('up', 13)} ${p.up}</span><i>·</i><span class="mc">${ic('chat', 13)} ${p.comments}</span></div>
     </div>
-    ${trustRing(p)}
+    <span class="cardarrow" aria-hidden="true">›</span>
   </article>`;
 }
 
@@ -173,11 +185,12 @@ function filtered() {
   return (S.items || [])
     .filter(p => !tile || tile.test(p))
     .filter(p => S.cat === 'all' || p.category === S.cat)
-    .filter(p => !S.flt.none || p.invest === 'none')
+    .filter(p => !S.flt.none || (p.invest === 'none' && !['mixed','deposit','required'].includes(p.terms && p.terms.investment)))
     .filter(p => !S.flt.ua || p.geo === 'ua' || p.geo === 'world')
     .filter(p => !S.flt.paid || p.proofs > 0 || p.paid > 0)
+    .filter(p => !S.flt.proof || p.proofs > 0)
     .filter(p => !S.flt.fast || /быстр|мгнов|instant|минут/i.test(p.pay_speed || ''))
-    .filter(p => !q || p.name.toLowerCase().includes(q) || p.short_desc.toLowerCase().includes(q))
+    .filter(p => !q || [p.name,p.short_desc,p.description,p.url].some(x => String(x || '').toLowerCase().includes(q)))
     .sort(sorters[S.sort]);
 }
 /* разделы на главном экране: c — цвет точки и цифры */
@@ -189,25 +202,17 @@ const TILES = [
   { key: 'games', name: 'Игры<br>и майнинг', c: '#f4f1ea', test: p => p.category === 'games' || p.category === 'mining' },
 ];
 function homeView() {
-  const items = S.items || [];
-  const tiles = TILES.map(t => ({ ...t, n: items.filter(t.test).length }));
-  const recent = items.slice().sort(sorters.new).slice(0, 5);
   return `
   <header class="brandbar"><div class="brandmark">${ic('shield', 23)} RADARAPPS</div><button class="btn sm" data-act="tab" data-key="profile" aria-label="Профиль">${ic('t_profile', 22)}</button></header>
-  <div class="brandintro"><h1>НЕ ТРАТЬ ВРЕМЯ<br>НА МУСОР.</h1><p>Здесь проекты с открытыми доказательствами.</p></div>
-  <section class="checkhero">
-    <div class="checkherotop"><div><div class="checktitle">SCAM<br>CHECK</div><p>Проверь проект по ссылке</p></div><img src="/radar-cat.png" alt="Кот-разведчик"></div>
-    <div class="quickcheck"><input id="home_check" inputmode="url" autocomplete="off" aria-label="Ссылка на проект" placeholder="Вставь ссылку"><button class="btn main" data-act="homecheck">Проверить</button></div>
-  </section>
-  <button class="liveentry" data-act="tab" data-key="live"><span class="radarmini"></span><span><b>ЖИВОЙ РАДАР</b><small>Свежие пруфы и сигналы сообщества</small></span><i>→</i></button>
-  <div class="homeheading"><h2>Каталог</h2><button class="ownlink" data-act="section" data-key="all">Все проекты ${S.items ? '· ' + items.length : ''} →</button></div>
-  <div class="chips homechips">${tiles.map(t => `<button class="chip" data-act="section" data-key="${t.key}">${t.name.replace('<br>',' ')} <small>${t.n}</small></button>`).join('')}</div>
-  <div class="homeheading"><h3>Новые проекты</h3><button class="ownlink" data-act="tab" data-key="feed">Лента →</button></div>
-  ${recent.length ? recent.map(card).join('') : '<div class="empty">' + (S.items ? 'Пока нет проектов. Добавь первый проект.' : 'Загрузка…') + '</div>'}
-  <button class="btn block addrow" data-act="addproject">${ic('plus',14)} ${S.me && S.me.is_admin ? 'Добавить проект' : 'Предложить проект'}</button>
-  <div id="match">${matchHtml()}</div>
+  <div class="brandintro"><h1>Проекты для заработка</h1><p>Найди подходящий. Смотри условия, отзывы и реальные скрины.</p></div>
+  ${catalogFilters(false)}
   <div id="feat">${featHtml()}</div>
-  <button class="btn block sosbottom" data-act="sos">${ic('alert',18)} Попал на скам? Что делать →</button>`;
+  <div id="list">${listHtml()}</div>
+  <button class="btn block addrow" data-act="addproject">${ic('plus',14)} ${S.me && S.me.is_admin ? 'Добавить проект' : 'Предложить проект'}</button>
+  <button class="btn block" data-act="qagain">Подобрать по интересам</button>
+  <div id="match">${matchHtml()}</div>
+  <button class="liveentry" data-act="tab" data-key="live"><span class="radarmini"></span><span><b>ЖИВОЙ РАДАР</b><small>Сигналы сообщества</small></span><i>→</i></button>
+  <button class="btn block sosbottom" data-act="sos">Попал на скам? Что делать →</button>`;
 }
 function sosSheet() {
   showSheet(`<h3>Попал на скам?</h3><ul class="tips">
@@ -218,24 +223,23 @@ function sosSheet() {
     <li><b>Вводил код из Telegram:</b> Настройки → Устройства → заверши чужие сеансы и включи двухэтапную проверку.</li>
     </ul><p class="muted">Потом сохрани скриншоты и напиши в киберполицию (cyberpolice.gov.ua). Не плати тем, кто обещает вернуть деньги.</p>`);
 }
-function catalogView() {
-  if (!S.section) return homeView();
-  const tile = TILES.find(t => t.key === S.section);
-  return `
-  <header class="top"><h1>${tile ? tile.name.replace('<br>', ' ') : 'Все проекты'}</h1><button class="add" data-act="home">← Разделы</button></header>
-  <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-    <input id="q" type="search" placeholder="Найти проект" value="${esc(S.q)}" autocomplete="off"></label>
+function catalogFilters(tile) {
+  return `<label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Найти проект или бота" value="${esc(S.q)}" autocomplete="off"></label>
   ${tile ? '' : `<div class="chips">
     <button class="chip ${S.cat === 'all' ? 'on' : ''}" data-act="cat" data-key="all">Все</button>
     ${S.cats.map(c => `<button class="chip ${S.cat === c.key ? 'on' : ''}" data-act="cat" data-key="${c.key}">${ic(c.key, 15)} ${esc(c.name)}</button>`).join('')}
   </div>`}
   <div class="chips">
-    ${[['none', 'Без вложений'], ['paid', 'Есть выплаты'], ['fast', 'Быстрый вывод'], ['ua', '🇺🇦 Доступно в Украине']].map(([k, n]) => `<button class="chip ${S.flt[k] ? 'on' : ''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
+    ${[['none','Без вложений'],['proof','Есть пруфы'],['paid','Есть отзывы о выплатах'],['fast','Быстрый вывод'],['ua','🇺🇦 Доступно в Украине']].map(([k,n])=>`<button class="chip ${S.flt[k]?'on':''}" data-act="flt" data-key="${k}">${n}</button>`).join('')}
   </div>
-  <div class="sorts">
-    ${SORTS.map(([k, n]) => `<button class="${S.sort === k ? 'on' : ''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}
-  </div>
-  <div id="list">${listHtml()}</div>`;
+  <div class="sorts">${SORTS.map(([k,n])=>`<button class="${S.sort===k?'on':''}" data-act="sort" data-key="${k}">${n}</button>`).join('')}</div>`;
+}
+function catalogView() {
+  if (!S.section) return homeView();
+  const tile=TILES.find(t=>t.key===S.section);
+  return `<header class="top"><h1>${tile ? tile.name.replace('<br>',' ') : 'Все проекты'}</h1><button class="add" data-act="home">← Все проекты</button></header>
+  ${catalogFilters(tile)}<div id="list">${listHtml()}</div>`;
 }
 function featHtml() {
   if (!S.featured.length || S.cat !== 'all' || S.q.trim()) return '';
@@ -386,17 +390,12 @@ function paintProject() {
         <button class="pill sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${ic(p.my_fav ? 'star' : 'staro', 20)}</button>
       </div>
     </section>
-    ${SIMPLE ? `<div class="box trustline">${trustRing(p)}<div><b>${noData(p) ? 'Мало данных' : `Доверие из 100 · ${lvl}`}</b>
-      <small>${noData(p) ? 'отзывов ещё нет, будь осторожен' : 'по отзывам, открытым данным и доступности'}</small></div></div>` : `<div class="stats">
-      <div><span class="sc ${noData(p) ? '' : p.level}">${noData(p) ? '?' : p.trust}</span><small>${noData(p) ? 'Мало данных' : `Доверие · ${lvl}`}</small></div>
-      <div><b>${p.uptime != null ? p.uptime + '%' : '—'}</b><small>Аптайм 7 дн</small></div>
-      <div><b>${p.online === 1 && p.latency ? p.latency + ' мс' : '—'}</b><small>Отклик</small></div>
-    </div>`}
     ${passportHtml(p)}
+    ${proofsHtml(p)}
     ${shotsHtml(p)}
-    ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
-    ${SIMPLE ? `<button class="btn block" data-act="checksheetproject">${ic('shield',18)} Анализ проекта</button>` : riskHtml(p)}
-    <div class="signalactions project-signal"><button class="btn main" data-act="signalsheet">📡 Отправить сигнал</button><button class="btn" data-act="watchproject">${S.watch[p.id] ? '✓ Слежу' : '+ Следить'}</button></div>
+    ${p.description ? `<details class="box"><summary>Подробное описание</summary><p class="desc">${esc(p.description)}</p></details>` : ''}
+    <button class="btn block" data-act="checksheetproject">${ic('shield',18)} Быстрая проверка на скам</button>
+    ${SIMPLE ? '' : riskHtml(p)}
     ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
     <div class="box">
       <div class="rrow"><span>Нравится проект?</span><div class="votes">
@@ -410,35 +409,26 @@ function paintProject() {
     ${SIMPLE ? '' : extHtml(p)}
     ${SIMPLE ? '' : siteHtml(p)}
     ${SIMPLE ? '' : earnHtml(p)}
-    ${proofsHtml(p)}
-    ${ownerHtml(p)}`;
+    ${ownerHtml(p)}
+    <button class="ownlink" data-act="watchproject">${S.watch[p.id] ? '✓ Слежу за изменениями' : '+ Следить за изменениями'}</button>
+    <button class="ownlink" data-act="signalsheet">Сообщить об изменениях условий</button>`;
 }
 let SIMPLE = true;
 const INV = { none: 'Не требуются', small: 'Небольшие', required: 'Нужны' };
 const GEO = { ua: '🇺🇦 Только Украина', world: '🌍 Украина и другие' };
 const DIFF = { low: 'Низкая', mid: 'Средняя', high: 'Высокая' };
 function passportHtml(p) {
-  const NA = 'Не указано';
-  const pays = Math.max(p.proofs || 0, p.paid || 0); // принятый пруф сам ставит «платит»: это один человек
-  const t = [['Минимальный вывод', p.min_out || NA], ['Вложения', INV[p.invest] || NA],
-    ['Проверка выплат', pays ? `Есть подтверждения: ${pays}` : 'Пока нет подтверждений'], ['Сложность', DIFF[p.difficulty] || NA], ['Страны', GEO[p.geo] || '❔ Не проверено']];
-  if (p.pay_speed) t.splice(2, 0, ['Скорость выплат', p.pay_speed]);
-  const auto = [];
-  if (p.online === 1) auto.push('Проект открывается и отвечает');
-  if (p.proofs) auto.push(`Выплаты подтверждены скриншотами: ${p.proofs}`);
-  if (p.paid) auto.push(`Люди отметили «платит»: ${p.paid}`);
-  const lines = [...(p.checked || '').split('\n').filter(Boolean), ...auto];
-  const bad = [];
-  if (p.scam) bad.push(`Отметок «скам»: ${p.scam}`);
-  if (p.unpaid) bad.push(`Отметок «не платит»: ${p.unpaid}`);
-  if (p.online === 0) bad.push('Проект сейчас не отвечает');
-  const st = p.flag || p.scam ? ['bad', 'Есть риск'] : p.verified ? ['good', 'Проверен'] : ['mid', 'Не проверен'];
-  return `<section class="box pass">
-    <div class="rrow"><b style="font-size:17px">Паспорт проекта</b><span class="rsc ${st[0]}" style="font-size:13px">${st[1]}</span></div>
-    <div class="ptiles">${t.map(([a, b]) => `<div><small>${esc(a)}</small><b>${esc(String(b))}</b></div>`).join('')}</div>
-    <h3 class="ctitle" style="margin:16px 0 6px">Что проверено</h3>
-    ${lines.length || bad.length ? `<ul class="rlist">${lines.map(x => `<li class="ok">✓ ${esc(x)}</li>`).join('')}${bad.map(x => `<li class="bad">! ${esc(x)}</li>`).join('')}</ul>` : '<div class="muted">Пока ничего не проверено.</div>'}
-    <div class="hint">${p.checked_at ? `Паспорт обновлён ${dateStr(p.checked_at)}. ` : ''}Это подсказка, а не гарантия заработка.</div></section>`;
+  const known = p.known_since ? 'Упоминался с ' + p.known_since : 'История неизвестна';
+  const t = [['Выплаты', paymentLabel(p)], ['Минимальный вывод', p.min_out || 'Не указано'],
+    ['Вложения', investmentLabel(p)], ['История проекта', known]];
+  if (p.pay_speed) t.push(['Скорость вывода', p.pay_speed]);
+  if (p.geo) t.push(['Страны', GEO[p.geo] || 'Не проверено']);
+  const how = p.site && p.site.how || p.short_desc || 'Не описано';
+  return `<section class="box pass"><h3 class="ctitle">Условия проекта</h3>
+    <div class="ptiles">${t.map(([k,v])=>`<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('')}</div>
+    <h3 class="ctitle" style="margin:16px 0 6px">Что надо делать</h3><p class="desc">${esc(how)}</p>
+    ${p.checked ? `<details><summary>Что проверено</summary><p class="desc">${esc(p.checked)}</p></details>` : ''}
+    <div class="hint">Условия могут быть заявлениями проекта. Дата упоминания не доказывает непрерывную работу; выплаты не гарантированы.</div></section>`;
 }
 function shotsHtml(p) {
   const sh = p.shots || [];
@@ -515,18 +505,30 @@ function scanResultHtml(p, meta) {
     <div class="hint">${when} Это автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</div>
     <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;
 }
+// Existing Radarapps mascot: decorative, no extra animation library.
+function radarCat(state='idle') {
+  return `<div class="cat-radar cat-${state}" aria-hidden="true"><span class="cat-orbit"></span><span class="cat-sweep"></span><img src="/radar-cat.png" alt="" width="1448" height="1086"></div>`;
+}
 function checkSheet(prefill) {
-  showSheet(`<h3>Анализ проекта</h3>
-    <p class="muted">Вставь адрес сайта, бота или канала. Разберу, что это за проект, найду упоминания и выводы в сети и в Telegram, оценю риски.</p>
+  showSheet(`<div class="cat-intro"><div><h3>Проверка на скам</h3><p class="muted">Кот-разведчик на связи.</p></div>${radarCat()}</div><p class="muted">Проверь ссылку на сайт или Telegram-бота: данные каталога, локальная база и доступность.</p>
     <label class="f"><span>Ссылка</span><input id="chk_url" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="example.com или t.me/name_bot" value="${esc(prefill || '')}"></label>
-    <button class="btn main block" data-act="runcheck">${ic('shield', 18)} Проверить</button>
-    <div class="hint" style="margin-top:8px">Результат автоматический, это подсказка, а не гарантия. Каждая проверка ищет заново и тратит одну попытку. Если случилась ошибка, попытка не списывается.</div>`);
-  setTimeout(() => { const i = $('#chk_url'); if (i && !prefill) i.focus(); }, 150);
+    <button class="btn main block" data-act="runcheck">${ic('shield',18)} Быстрая проверка</button>
+    <div class="hint">Отсутствие жалоб не означает, что проект безопасен. Полный анализ доступен после результата.</div>`);
+  setTimeout(()=>{const i=$('#chk_url');if(i&&!prefill)i.focus();},150);
+}
+function quickResultHtml(r, original) {
+  const verdict = {serious:'Серьёзные сигналы риска', warning:'Есть тревожные признаки', unknown:'Недостаточно данных для вывода'}[r.status];
+  return `<div class="cat-intro"><h3>${esc(r.key)}</h3>${radarCat(r.status === "unknown" ? "done" : "alert")}</div><div class="box"><b class="rsc ${r.status==='serious'?'bad':r.status==='warning'?'mid':''}">${esc(verdict)}</b>
+    <ul class="rlist">${(r.warnings||[]).map(x=>`<li class="bad">! ${esc(x)}</li>`).join('')}${(r.facts||[]).map(x=>`<li class="info">i ${esc(x)}</li>`).join('')}</ul></div>
+    ${(r.sources||[]).map(x=>`<button class="ownlink" data-act="link" data-url="${esc(x.url)}">${esc(x.title)}</button>`).join('')}
+    ${r.catalog_id?`<button class="btn main block" data-act="open" data-id="${r.catalog_id}">Открыть карточку и отзывы</button>`:''}
+    <button class="btn block" data-act="deepcheck" data-url="${esc(original)}">Углублённый анализ (дольше)</button>
+    <p class="hint">Быстрая проверка смотрит только доступность, локальные данные и отзывы каталога, не весь интернет. Это не гарантия безопасности.</p>`;
 }
 /* ожидание: радар и подсказки, что обычно проверяется (это не настоящий ход проверки) */
 const SCAN_STEPS = ['Смотрю домен', 'Читаю сайт', 'Сверяю с базами фишинга', 'Ищу отзывы', 'Почти готово, ещё немного'];
 function scanWait(title) {
-  showSheet(`<h3>${title}</h3><div class="scanwait"><div class="scope"><i></i><b></b><b></b><b></b></div><p class="muted" id="scanstep">${SCAN_STEPS[0]}…</p><div class="hint">Это может занять до двух минут, не закрывай окно.</div></div>`);
+  showSheet(`<h3>${title}</h3><div class="scanwait">${radarCat("scan")}<p class="muted" id="scanstep">${SCAN_STEPS[0]}…</p><div class="hint">Это может занять до двух минут, не закрывай окно.</div></div>`);
   let n = 0;
   const el = $('#scanstep'), t = setInterval(() => {
     if (!el.isConnected) return clearInterval(t);
@@ -544,17 +546,19 @@ function extChecks(p) {
     <div class="hint">Это чужие сервисы, их оценки мы не контролируем. Если сайта нет в базах, это ещё не значит, что он честный.</div></div>`;
 }
 async function runCheck() {
-  const url = ($('#chk_url') || {}).value;
-  if (!url || url.trim().length < 3) throw new Error('Вставь ссылку');
-  scanWait('Анализ проекта');
+  const url = ($('#chk_url')||{}).value;
+  if (!url || url.trim().length<3) throw new Error('Вставь ссылку');
+  showSheet(`<h3>Быстрая проверка</h3><div class="scanwait">${radarCat("scan")}<p>Сверяю данные и доступность…</p></div>`);
+  const waitBox=$('.sheet-box');
   try {
-    const r = await api('/check', { method: 'POST', body: { url: url.trim() } });
-    const box = $('.sheet-box'); if (!box) return;
-    box.innerHTML = `<h3>${esc(r.key)}</h3>${scanResultHtml(r, { cached: r.cached })}`;
-  } catch (e) {
-    checkSheet(url);
-    const box = $('.sheet-box'); if (box) box.insertAdjacentHTML('beforeend', `<div class="alert">Проверка не получилась: ${esc(e.message)}</div>`);
-  }
+    const r=await api('/check/quick',{method:'POST',body:{url:url.trim()}});
+    if (waitBox && waitBox.isConnected) waitBox.innerHTML=quickResultHtml(r,url.trim());
+  } catch(e) {if(!waitBox || !waitBox.isConnected) return; checkSheet(url);const box=$('.sheet-box');if(box)box.insertAdjacentHTML('beforeend',`<div class="alert">${esc(e.message)}</div>`);}
+}
+async function deepCheck(url) {
+  scanWait('Углублённый анализ');
+  try {const r=await api('/check',{method:'POST',body:{url}});const box=$('.sheet-box');if(box)box.innerHTML=`<h3>${esc(r.key)}</h3>${scanResultHtml(r,{cached:r.cached})}`;}
+  catch(e){checkSheet(url);const box=$('.sheet-box');if(box)box.insertAdjacentHTML('beforeend',`<div class="alert">${esc(e.message)}</div>`);}
 }
 async function runScan() {
   scanWait('Проверка на скам');
@@ -669,11 +673,10 @@ function earnSheet() {
     <button class="btn main block" data-act="sendearn">Отправить</button>`);
 }
 function proofsHtml(p) {
-  const th = S.proofs.map(r => `<button class="pthumb" data-act="zoom" data-id="${r.id}"><img loading="lazy" src="/api/proofs/${r.id}/img" alt="пруф"></button>`).join('');
-  return `<div class="box"><div class="rrow"><span>${ic('camera', 18)} Пруфы выплат${p.proofs ? ` · ${p.proofs}` : ''}</span>
-      <button class="btn sm" data-act="proofsheet">${ic('plus', 14)} Добавить</button></div>
-    ${th ? `<div class="pthumbs">${th}</div>` : ''}
-    <div class="hint">Скрин выплаты, который приняла модерация, усиливает отзыв «платит» и даёт +15 XP.</div></div>`;
+  const th = S.proofs.map(r=>`<div class="reviewshot"><button class="pthumb" data-act="zoom" data-id="${r.id}"><img loading="lazy" src="/api/proofs/${r.id}/img" alt="Скриншот"></button><small>${r.kind==='experience'?'Опыт':'Выплата'}</small>${r.note?`<small>${esc(r.note)}</small>`:''}</div>`).join('');
+  return `<div class="box"><div class="rrow"><b>${ic('camera',18)} Скриншоты участников</b><button class="btn sm" data-act="proofsheet">${ic('plus',14)} Добавить</button></div>
+    ${th?`<div class="pthumbs">${th}</div>`:'<p class="muted">Пока нет опубликованных скриншотов.</p>'}
+    <div class="hint">Можно прислать выплату, интерфейс или проблему. Фото появится после модерации. Только подтверждение выплаты учитывается как пруф.</div></div>`;
 }
 function ownerHtml(p) {
   if (p.is_owner || (S.me && S.me.is_admin)) return `<button class="btn main block" data-act="cabinet" style="margin-bottom:6px">Кабинет ${p.is_owner ? 'владельца' : '(админ)'}</button>`;
@@ -774,7 +777,8 @@ function fileToDataUrl(file, max = 1000) {
 }
 function proofSheet() {
   S.proofImg = null;
-  showSheet(`<h3>Пруф выплаты</h3><p class="muted">Скрин из кошелька или истории вывода. Закрой личные данные. Модератор проверит, и отзыв «платит» станет весомее.</p>
+  showSheet(`<h3>Добавить скриншот</h3><p class="muted">Закрой личные данные, номера карт и кошельков, коды и пароли. Скрин проверит модератор.</p>
+    <label class="f"><span>Что на фото?</span><select id="f_kind"><option value="payout">Подтверждение выплаты</option><option value="experience">Мой опыт / ошибка / интерфейс</option></select></label>
     <label class="filebox" id="fb">${ic('camera', 28)}<span>Выбрать скриншот</span><input id="f_file" type="file" accept="image/*" hidden></label>
     <label class="f"><span>Комментарий (необязательно)</span><input id="f_note" maxlength="200" placeholder="Например, вывод 5$ за 2 дня"></label>
     <button class="btn main block" data-act="sendproof">Отправить на проверку</button>`);
@@ -868,6 +872,7 @@ function profileView() {
     <p class="muted" style="margin:0 0 10px">+${P.xp_rules.ref} XP за каждого, кто зайдёт по твоей ссылке.</p>
     <div class="reflink">${esc(link)}</div>
     <div class="two"><button class="btn main" data-act="share">${ic('send', 16)} Поделиться</button><button class="btn" data-act="copy">${ic('copy', 16)} Копировать</button></div></section>` : ''}
+  <div class="two"><button class="btn" data-act="tab" data-key="feed">Лента</button><button class="btn" data-act="tab" data-key="rating">Рейтинг</button></div>
   ${radarBlock()}
   ${P.my_projects.length ? `<h3 class="ctitle" style="margin-top:20px">Мои проекты</h3>${P.my_projects.map(card).join('')}` : ''}
   <section class="card2"><div class="c2h"><b>Как получать XP</b></div>
@@ -890,7 +895,7 @@ function render() {
     const tabs = TABS.filter(([k]) => k !== 'deals' || S.dealsEnabled);
     $('#tabs').style.gridTemplateColumns = `repeat(${tabs.length},1fr)`;
     $('#tabs').innerHTML = tabs.map(([k, n]) => `<button class="${(S.tab === k || (S.tab === 'live' && k === 'catalog')) ? 'on' : ''}" data-act="tab" data-key="${k}">
-      ${ic('t_' + k, 24)}${n}</button>`).join('');
+      ${ic(k === 'check' ? 'shield' : 't_' + k, 24)}${n}</button>`).join('');
     const home = S.tab === 'catalog' && !S.section;
     view.innerHTML = { catalog: catalogView, deals: dealsView, feed: feedView, fav: favView, rating: ratingView, profile: profileView, live: liveView }[S.tab]();
     if (!home) S.homeShown = false;
@@ -911,10 +916,12 @@ async function loadTab(tab) {
 /* ───────── действия ───────── */
 const actions = {
   async tab(el) {
+    if (el.dataset.key === 'check') { checkSheet(''); return; }
     if (el.dataset.key === 'catalog') S.section = null;
     S.tab = el.dataset.key; hap(); render(); window.scrollTo(0, 0);
     await loadTab(S.tab); if (S.pid == null) render();
   },
+  deepcheck(el) {return deepCheck(el.dataset.url);},
   homecheck() { checkSheet(($('#home_check') || {}).value || ''); },
   checksheetproject() { checkSheet(S.project.url); },
   signalsheet: () => signalSheet(),
@@ -945,7 +952,7 @@ const actions = {
     const text = `📡 Радар: ${p.name} · ${p.label}${p.signal_ts?' · '+dateStr(p.signal_ts):''}. Это не гарантия безопасности.`;
     openLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
   },
-  open: (el) => openProject(+el.dataset.id),
+  open: (el) => { closeSheet(); return openProject(+el.dataset.id); },
   async dealsec(el) { S.dealSection = el.dataset.key; hap(); render(); await loadTab('deals'); if (S.tab === 'deals' && S.pid == null) render(); },
   async dealrefresh(el) {
     const sec = S.dealSection; el.disabled = true; el.textContent = 'Ищу, это пара минут…';
@@ -1043,7 +1050,7 @@ const actions = {
   zoom(el) { showSheet(`<img class="zoomimg" src="/api/proofs/${el.dataset.id}/img" alt="пруф">`); },
   async sendproof() {
     if (!S.proofImg) return toast('Выбери скриншот');
-    await api(`/projects/${S.pid}/proofs`, { method: 'POST', body: { image: S.proofImg, note: $('#f_note').value.trim() } });
+    await api(`/projects/${S.pid}/proofs`, { method: 'POST', body: { image: S.proofImg, note: $('#f_note').value.trim(), kind: $('#f_kind').value } });
     closeSheet(); toast('Отправлено на проверку');
   },
   async sendclaim() {
@@ -1132,7 +1139,7 @@ const me0Quiz = () => !S.quiz;
   try {
     const me = await api('/me');
     S.me = me.user; S.cats = me.categories; S.me_bot = me.bot; SIMPLE = me.simple !== false; S.dealsEnabled = me.deals_enabled === true;
-    if (!me.quiz) S.quiz = { step: 0, a: {} };  // первый вход: сначала вопросы
+    // First launch opens the catalogue immediately. Personalisation is optional.
   } catch (e) {
     $('#tabs').hidden = true;
     $('#view').innerHTML = `<div class="empty" style="padding-top:30vh">${esc(e.message)}</div>`;
