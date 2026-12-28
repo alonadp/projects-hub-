@@ -389,3 +389,27 @@ i{font-style:normal}
 .signalactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .project-signal{margin:10px 0}.project-signal button{flex:1;min-width:115px;font-size:12px;padding:0 8px}
 .cardproof{display:block;color:var(--mut);font-size:10.5px;margin:1px 0 2px}
+
+/* Catalog-first: conditions are readable without opening a card. */
+.cardfacts{display:flex;flex-wrap:wrap;gap:4px 8px;margin:5px 0;color:var(--mut);font-size:11px;overflow-wrap:anywhere}
+.cardfacts span{padding:3px 5px;background:rgba(255,255,255,.05);border-radius:6px}
+.cardproof.hasproof{color:var(--good)}
+.cardarrow{font-size:27px;line-height:1;color:var(--mut)}
+.reviewshot{min-width:75px;max-width:120px}.reviewshot small{display:block;font-size:11px;color:var(--mut);overflow-wrap:anywhere}
+
+/* The scout comes alive only in the optional risk check, not over the catalog. */
+.cat-intro{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:82px}
+.cat-intro h3{min-width:0;overflow-wrap:anywhere;margin:0}.cat-intro p{margin:6px 0 0}
+.cat-radar{position:relative;isolation:isolate;width:86px;height:78px;flex:none;display:grid;place-items:center;--signal:var(--accent)}
+.cat-radar img{width:100%;height:100%;object-fit:contain;position:relative;z-index:2;filter:drop-shadow(0 0 8px color-mix(in srgb,var(--signal) 28%,transparent));transform-origin:50% 80%}
+.cat-orbit,.cat-sweep{position:absolute;inset:5%;border-radius:50%;z-index:0;pointer-events:none}
+.cat-orbit{border:1px solid color-mix(in srgb,var(--signal) 24%,transparent);background:repeating-radial-gradient(circle,transparent 0 16px,color-mix(in srgb,var(--signal) 12%,transparent) 16px 17px)}
+.cat-sweep{opacity:0;background:conic-gradient(from 0deg,transparent 0 76%,color-mix(in srgb,var(--signal) 45%,transparent) 100%)}
+.cat-scan{width:168px;height:154px;margin:14px auto}.cat-scan .cat-sweep{opacity:1;animation:spin360 2.4s linear infinite}
+.cat-scan img{width:84%;height:84%;animation:scout-breathe 2.4s ease-in-out infinite}
+.cat-idle img{animation:scout-arrive .6s ease-out both}.cat-done img{animation:scout-arrive .45s ease-out both}
+.cat-alert{--signal:var(--mid)}.cat-alert img{animation:scout-alert .6s ease-out both}
+@keyframes scout-breathe{0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-5px) rotate(1deg)}}
+@keyframes scout-arrive{from{opacity:0;transform:translateY(5px) scale(.94)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes scout-alert{0%,100%{transform:rotate(0)}35%{transform:rotate(-5deg)}65%{transform:rotate(3deg)}}
+@media(prefers-reduced-motion:reduce){.cat-radar img,.cat-radar .cat-sweep{animation:none!important}}
