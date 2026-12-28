@@ -69,8 +69,26 @@ function entryHarness({saved=false,reduced=false,query='',force=false}={}) {
   vm.runInContext(source+'\nstartEntry('+force+')',cx);return {scene,view,tabs,composer,start,timers,events,storage};
 }
 let welcome=entryHarness();assert.equal(welcome.scene.hidden,false);assert.equal(welcome.view.inert,true);assert.equal(welcome.timers.length,0);
-welcome.events.start();assert.equal(welcome.storage.get('radar-welcome-v2-local'),'1');assert.equal(welcome.timers[0].ms,560);welcome.timers[0].fn();
+welcome.events.start();assert.equal(welcome.storage.get('radar-welcome-v2-local'),'1');assert.equal(welcome.timers[0].ms,900);welcome.timers[0].fn();
 assert(welcome.scene.hidden);assert.equal(welcome.view.inert,false);
 assert(entryHarness({saved:true}).scene.hidden);assert(entryHarness({query:'?p=123'}).scene.hidden);assert(!entryHarness({saved:true,force:true}).scene.hidden);
 let noMotion=entryHarness({reduced:true});assert(!noMotion.scene.hidden);noMotion.events.start();assert(noMotion.scene.hidden);
 console.log('Welcome: explicit Start, persistence, deep link bypass, replay and reduced motion work.');
+
+const compact=vm.runInContext('catalogFilters(false)',ctx);
+assert(compact.includes('Все категории'));assert(compact.includes('Без вложений'));assert(compact.includes('Новые'));
+for(const removed of ['Есть пруфы','Есть отзывы о выплатах','Быстрый вывод','Доступно в Украине','По доверию']) assert(!compact.includes(removed));
+assert(entry.includes('scout-blink.webp'));assert(fs.existsSync('webapp/scout-blink.webp'));
+console.log('Compact filters and real blink asset present.');
+
+const coords={};let attached=false;
+const flightNode={style:{setProperty(k,v){coords[k]=v;}},setAttribute(){},appendChild(){},className:''};
+const sourceImage={complete:true,naturalWidth:760,naturalHeight:950,getBoundingClientRect:()=>({left:20,top:260,width:350,height:400}),cloneNode:()=>({})};
+const targetImage={getBoundingClientRect:()=>({left:270,top:18,width:94,height:118})};
+const flightCtx=vm.createContext({window:{innerWidth:390,innerHeight:750},document:{body:{appendChild(el){attached=el===flightNode;}},createElement:()=>flightNode,querySelector:()=>null,addEventListener(){}},location:{search:''},URLSearchParams,URL,console,setTimeout,clearTimeout,sourceImage,targetImage});
+vm.runInContext(source,flightCtx);
+assert(vm.runInContext('entryFlight({querySelector:()=>sourceImage},targetImage)',flightCtx));
+assert(attached);assert.equal(flightNode.style.width,'320px');
+assert(Math.abs(parseFloat(coords['--flight-ts'])-94/320)<.001);
+assert.equal(coords['--flight-cs'],'0.475');
+console.log('Scout transition uses actual image geometry, center and header coordinates.');
