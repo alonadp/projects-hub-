@@ -201,10 +201,24 @@ const TILES = [
   { key: 'passive', name: 'Пассивный<br>доход', c: '#f4f1ea', test: p => p.category === 'sms' || p.category === 'traffic' },
   { key: 'games', name: 'Игры<br>и майнинг', c: '#f4f1ea', test: p => p.category === 'games' || p.category === 'mining' },
 ];
+function mosaicCard(p, index=0) {
+  const id = Number(p.id), cat = S.cats.find(c=>c.key === p.category);
+  const label = cat ? cat.name : 'Проект';
+  const warning = Boolean(p.flag || p.scam || p.unpaid || (p.risk && p.risk.level === 'high'));
+  return `<article class="mosaic-card" style="--tile-color:${color(p.name)};--tile-i:${Math.min(index,9)}" data-act="open" data-id="${id}">
+    <div class="mosaic-top"><span class="mosaic-ico">${IC[p.category] ? ic(p.category,26) : esc(p.name.charAt(0).toUpperCase())}</span>
+      <button class="mosaic-star ${p.my_fav?'on':''}" data-act="tilefav" data-id="${id}" aria-label="${p.my_fav?'Убрать из избранного':'В избранное'}" aria-pressed="${!!p.my_fav}">${ic(p.my_fav?'star':'staro',20)}</button>
+    </div>
+    <button class="mosaic-name" data-act="open" data-id="${id}">${esc(p.name)} ${vbadge(p,12)}</button>
+    <div class="mosaic-cat">${esc(label)} ${dotHtml(p)}</div>
+    <div class="mosaic-info"><div class="mosaic-pay ${warning?'warn':p.proofs?'confirmed':''}">${esc(warning?'Есть сигналы риска':paymentLabel(p))}</div>
+      <div class="mosaic-terms">${esc(investmentLabel(p))}<br>Мин. вывод: ${esc(p.min_out || 'не указан')}</div></div>
+    <div class="mosaic-actions"><button data-act="tilecheck" data-id="${id}" aria-label="Проверить ${esc(p.name)}">${ic('shield',13)} Проверить</button><button data-act="tilereviews" data-id="${id}" aria-label="Обсуждение ${esc(p.name)}">${ic('chat',13)} Отзывы <small>${p.comments || 0}</small></button></div>
+  </article>`;
+}
 function homeView() {
   return `
-  <header class="brandbar"><div class="brandmark"><img class="brandcat" src="/radar-cat.png" alt="" width="32" height="26"> RADARAPPS</div><button class="btn sm" data-act="tab" data-key="profile" aria-label="Профиль">${ic('t_profile', 22)}</button></header>
-  <div class="brandintro"><h1>Проекты для заработка</h1><p>Найди подходящий. Смотри условия, отзывы и реальные скрины.</p></div>
+  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Проекты для заработка</div></div><div class="brand-scout" aria-hidden="true"><img class="brandcat" src="/scout-cat.webp" alt="" width="760" height="950"><span></span></div></header>
   ${catalogFilters(false)}
   <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>
@@ -253,7 +267,9 @@ function listHtml() {
   if (!S.items) return '<div class="empty">Загрузка…</div>';
   const list = filtered();
   if (!list.length) return '<div class="empty">Ничего не найдено.<br>Добавь проект — он появится после модерации.</div>';
-  return `<div class="found">Найдено: ${list.length}</div>` + list.map(card).join('');
+  const arrival = S.revealMosaic;
+  if (arrival) S.revealMosaic = false;
+  return `<div class="found">Найдено: ${list.length}</div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
 }
 const DEAL_SECTIONS = [['vibe', '🤖 Вайбкодерам'], ['ua', '🇺🇦 Акции Украины']];
 function dealCard(d) {
@@ -507,7 +523,7 @@ function scanResultHtml(p, meta) {
 }
 // Existing Radarapps mascot: decorative, no extra animation library.
 function radarCat(state='idle') {
-  return `<div class="cat-radar cat-${state}" aria-hidden="true"><span class="cat-orbit"></span><span class="cat-sweep"></span><img src="/radar-cat.png" alt="" width="1448" height="1086"></div>`;
+  return `<div class="cat-radar cat-${state}" aria-hidden="true"><span class="cat-orbit"></span><span class="cat-sweep"></span><img src="/scout-cat.webp" alt="" width="760" height="950"></div>`;
 }
 function checkSheet(prefill) {
   showSheet(`<div class="cat-intro"><div><h3>Проверка на скам</h3><p class="muted">Кот-разведчик на связи.</p></div>${radarCat()}</div><p class="muted">Проверь ссылку на сайт или Telegram-бота: данные каталога, локальная база и доступность.</p>
@@ -713,7 +729,7 @@ function paintComposer() {
   $('#ci').value = keep;
 }
 
-async function openProject(id) {
+async function openProject(id, reviews=false) {
   S.scroll = window.scrollY;
   S.pid = id; S.replyTo = null; S.comments = null; S.proofs = [];
   S.project = (S.items || []).concat(S.fav || []).find(p => p.id === id) || null;
@@ -725,6 +741,7 @@ async function openProject(id) {
     S.project = p; S.comments = c.items; S.proofs = pr.items; S.watch[id] = p.live_watching; syncItem(p);
     api(`/projects/${id}/hit`, { method: 'POST', body: { kind: 'view' } }).catch(() => {});
     paintProject(); paintComments();
+    if (reviews && S.pid===id) $('#cm')?.scrollIntoView({block:'start',behavior:'auto'});
   } catch (e) { toast(e.message); closeProject(); }
 }
 function closeProject() {
@@ -873,6 +890,7 @@ function profileView() {
     <div class="reflink">${esc(link)}</div>
     <div class="two"><button class="btn main" data-act="share">${ic('send', 16)} Поделиться</button><button class="btn" data-act="copy">${ic('copy', 16)} Копировать</button></div></section>` : ''}
   <div class="two"><button class="btn" data-act="tab" data-key="feed">Лента</button><button class="btn" data-act="tab" data-key="rating">Рейтинг</button></div>
+  <button class="btn block" data-act="welcome" style="margin:10px 0">О Radarapps · заставка</button>
   ${radarBlock()}
   ${P.my_projects.length ? `<h3 class="ctitle" style="margin-top:20px">Мои проекты</h3>${P.my_projects.map(card).join('')}` : ''}
   <section class="card2"><div class="c2h"><b>Как получать XP</b></div>
@@ -921,6 +939,18 @@ const actions = {
     S.tab = el.dataset.key; hap(); render(); window.scrollTo(0, 0);
     await loadTab(S.tab); if (S.pid == null) render();
   },
+  async tilefav(el) {
+    const id=+el.dataset.id, p=(S.items||[]).find(x=>x.id===id);
+    if(!p || el.disabled) return;
+    el.disabled=true;
+    try { const updated=await api(`/projects/${id}/favorite`,{method:'POST',body:{on:!p.my_fav}}); syncItem(updated); S.fav=null; hap();
+      const saved=Boolean(updated.my_fav); el.classList.toggle('on',saved);el.setAttribute('aria-pressed',String(saved));el.setAttribute('aria-label',saved?'Убрать из избранного':'В избранное');el.innerHTML=ic(saved?'star':'staro',20);
+      toast(saved?'Добавлено в избранное':'Убрано из избранного');
+    } finally {el.disabled=false;}
+  },
+  tilecheck(el) {const p=(S.items||[]).find(x=>x.id===+el.dataset.id);if(p) checkSheet(p.url);},
+  tilereviews(el) {return openProject(+el.dataset.id,true);},
+  welcome() {S.tab='catalog';S.section=null;render();window.scrollTo(0,0); startEntry(true);},
   deepcheck(el) {return deepCheck(el.dataset.url);},
   homecheck() { checkSheet(($('#home_check') || {}).value || ''); },
   checksheetproject() { checkSheet(S.project.url); },
@@ -1133,36 +1163,42 @@ document.addEventListener('keydown', ev => {
 });
 if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); else if (S.tab === 'live') actions.tab({dataset:{key:'catalog'}}); else if (S.section) actions.home(); });
 
-/* ───────── короткая заставка первого входа ───────── */
-function startEntry() {
+/* ───────── интерактивное знакомство с сообществом ───────── */
+function startEntry(force=false) {
   const scene = $('#entry-scene');
-  if (!scene) return;
-  const ref = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
-  if (params.get('p') || /^p_\d+$/.test(ref) ||
-      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-  try {
-    if (window.sessionStorage.getItem('radar-entry-v1')) return;
-    window.sessionStorage.setItem('radar-entry-v1', '1');
-  } catch (_) { /* Telegram storage may be unavailable; don't block the app. */ }
-  scene.hidden = false;
-  let leaving = false, timeout;
-  const onEscape = e => { if (e.key === 'Escape') leave(); };
+  if (!scene || !scene.hidden) return;
+  const ref=(tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param)||'';
+  if(!force && (params.get('p') || /^p_\d+$/.test(ref))) return;
+  const key='radar-welcome-v2-'+((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id)||'local');
+  try { if(!force && window.localStorage.getItem(key)) return; } catch (_) {}
+  scene.classList.remove('entry-leaving');scene.hidden=false;
+  document.body.classList.add('entry-open');
+  ['#view','#tabs','#composer'].forEach(sel=>{const e=$(sel);if(e)e.inert=true;});
+  let leaving=false;
+  const start=$('#entry-start');
+  const onEscape=e=>{if(e.key==='Escape') leave();};
   function leave() {
-    if (leaving) return;
-    leaving = true; clearTimeout(timeout);
-    document.removeEventListener('keydown', onEscape);
-    const mascot = scene.querySelector('.entry-mascot'), target = $('.brandcat');
-    if (mascot && target) {
-      const m = mascot.getBoundingClientRect(), t = target.getBoundingClientRect();
-      scene.style.setProperty('--entry-dx', `${t.left+t.width/2-m.left-m.width/2}px`);
-      scene.style.setProperty('--entry-dy', `${t.top+t.height/2-m.top-m.height/2}px`);
+    if(leaving)return;leaving=true;start.disabled=true;
+    try {window.localStorage.setItem(key,'1');} catch (_) {}
+    document.removeEventListener('keydown',onEscape); start.removeEventListener('click',leave);
+    const mascot=scene.querySelector('.entry-mascot'),target=$('.brandcat');
+    if(mascot && target){
+      const m=mascot.getBoundingClientRect(),t=target.getBoundingClientRect();
+      scene.style.setProperty('--entry-dx',`${t.left+t.width/2-m.left-m.width/2}px`);
+      scene.style.setProperty('--entry-dy',`${t.top+t.height/2-m.top-m.height/2}px`);
     }
+    const reduced=window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     scene.classList.add('entry-leaving');
-    setTimeout(() => { scene.hidden = true; }, 430);
+    const finish=()=>{
+      scene.hidden=true; start.disabled=false; S.revealMosaic=!reduced;
+      document.body.classList.remove('entry-open');
+      ['#view','#tabs','#composer'].forEach(sel=>{const e=$(sel);if(e)e.inert=false;});
+      if(S.me && S.tab==='catalog' && S.pid==null) render();
+    };
+    if(reduced)finish();else setTimeout(finish,560);
   }
-  $('#entry-skip').addEventListener('click', leave, { once:true });
-  document.addEventListener('keydown', onEscape);
-  timeout = setTimeout(leave, 1850);
+  start.disabled=false; start.addEventListener('click',leave);
+  document.addEventListener('keydown',onEscape);
 }
 
 /* ───────── старт ───────── */
