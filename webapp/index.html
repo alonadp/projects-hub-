@@ -7,39 +7,30 @@
 <title>Radarapps: каталог проверенных проектов для заработка</title>
 <meta name="description" content="Каталог проектов для заработка с рейтингом доверия, отзывами о выплатах и мониторингом доступности.">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="/style.css?v=38">
+<link rel="stylesheet" href="/style.css?v=39">
 </head>
 <body>
-<div id="entry-scene" class="entry-scene" hidden role="status" aria-label="Radarapps">
-  <div class="entry-top"><span>RADARAPPS<span class="entry-dot"></span></span><button id="entry-skip" type="button" aria-label="Пропустить заставку">Пропустить ↗</button></div>
-  <div class="entry-copy" aria-hidden="true">
-    <div class="entry-kicker"><span></span> ТВОЙ РАДАР ПРОЕКТОВ</div>
-    <div class="entry-title">Найди своё.<br><em>Проверь риски.</em></div>
-    <p>Проекты, выплаты, опыт людей.</p>
+<section id="entry-scene" class="entry-scene" hidden role="dialog" aria-modal="true" aria-labelledby="entry-title">
+  <div class="entry-inner">
+    <div class="entry-top"><span>RADAR<em>APPS</em></span></div>
+    <div class="entry-copy">
+      <h1 id="entry-title" class="entry-title">Не копайся<br>в <em>мусоре.</em></h1>
+      <p>Находи проекты, проверяй риски, делись опытом и обсуждай выплаты с другими.</p>
+      <div class="entry-social"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12H9l-5 4V4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>Отзывы и обсуждения</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>Скрины участников</span></div>
+    </div>
+    <div class="entry-mascot" aria-hidden="true">
+      <div class="entry-rings"><i></i><b></b></div>
+      <img class="entry-cat" src="/scout-cat.webp" alt="" width="760" height="950" fetchpriority="high">
+      <div class="entry-arc"></div>
+    </div>
+    <button id="entry-start" class="entry-start" type="button"><span>Начать</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </div>
-  <div class="entry-mascot" aria-hidden="true">
-    <div class="entry-rings"><i></i></div>
-    <svg class="entry-cat" viewBox="0 0 340 300" xmlns="http://www.w3.org/2000/svg">
-      <defs><clipPath id="entry-eye-a"><path d="M66 135 Q95 127 145 151 Q133 186 102 184 Q76 182 66 135Z"/></clipPath><clipPath id="entry-eye-b"><path d="M274 135 Q245 127 195 151 Q207 186 238 184 Q264 182 274 135Z"/></clipPath></defs>
-      <path d="M57 104 L39 35 Q38 22 51 30 L115 78 Q170 58 225 78 L289 30 Q302 22 301 35 L283 104 Q309 136 307 188 Q303 246 244 267 Q170 294 96 267 Q37 246 33 188 Q31 136 57 104Z" fill="#08090d" stroke="#b8ff3c" stroke-width="12" stroke-linejoin="round"/>
-      <path d="M59 58 L88 82 L65 93Z M281 58 L252 82 L275 93Z" fill="#b8ff3c" opacity=".35"/>
-      <g class="entry-eyes">
-        <path d="M66 135 Q95 127 145 151 Q133 186 102 184 Q76 182 66 135Z M274 135 Q245 127 195 151 Q207 186 238 184 Q264 182 274 135Z" fill="#b8ff3c"/>
-        <g clip-path="url(#entry-eye-a)"><ellipse class="entry-pupil" cx="110" cy="153" rx="12" ry="21" fill="#08090d"/></g>
-        <g clip-path="url(#entry-eye-b)"><ellipse class="entry-pupil" cx="230" cy="153" rx="12" ry="21" fill="#08090d"/></g>
-      </g>
-      <path d="M159 208 L181 208 L170 219Z" fill="#b8ff3c"/>
-      <path d="M170 219 Q169 233 155 233 M170 219 Q172 233 185 233" stroke="#b8ff3c" stroke-width="4" fill="none" stroke-linecap="round"/>
-      <path d="M58 204 L20 197 M62 218 L28 224 M282 204 L320 197 M278 218 L312 224" stroke="#b8ff3c" stroke-width="4" stroke-linecap="round" opacity=".8"/>
-    </svg>
-    <span class="entry-coordinate entry-coord-left">01 / SCOUT</span><span class="entry-coordinate entry-coord-right">SIGNAL ●</span>
-  </div>
-</div>
+</section>
 <div id="view"><noscript><a href="/catalog">Каталог проектов для заработка</a></noscript></div>
 <nav id="tabs"></nav>
 <div id="composer" hidden></div>
 <div id="sheet" hidden></div>
 <div id="toast"></div>
-<script src="/app.js?v=44"></script>
+<script src="/app.js?v=45"></script>
 </body>
 </html>
