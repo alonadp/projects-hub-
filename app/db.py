@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS proofs(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
   file TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'payout',
   status TEXT NOT NULL DEFAULT 'pending',        -- pending | approved | rejected
   created_at INTEGER NOT NULL
 );
@@ -169,7 +170,7 @@ MIGRATIONS = {
                  ("bl_info", "TEXT NOT NULL DEFAULT ''"),
                  ("geo", "TEXT NOT NULL DEFAULT ''")],          # '' не проверено | ua | world (Украина и другие)
     "notion_review": [("kind", "TEXT NOT NULL DEFAULT 'ready'")],
-    "proofs": [("sha", "TEXT NOT NULL DEFAULT ''")],
+    "proofs": [("sha", "TEXT NOT NULL DEFAULT ''"), ("kind", "TEXT NOT NULL DEFAULT 'payout'")],
 }
 
 _db: aiosqlite.Connection | None = None

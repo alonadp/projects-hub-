@@ -190,6 +190,82 @@ async def run(raw: str, user_id: int, is_admin: bool = False, pro: bool = False)
     return res
 
 
+async def run_quick(raw: str, user_id: int, is_admin: bool = False, pro: bool = False) -> dict:
+    """Short first pass: community data, local phishing list, recent local mentions, bounded availability.
+    Never calls an LLM or paid Telegram search, and never reports a project as safe.
+    """
+    from . import ingest, monitor, tgindex
+    clean = services.normalize_url((raw or "").strip().split()[0]) if (raw or "").strip() else ""
+    try:
+        parsed = urlsplit(clean)
+        if parsed.username or parsed.password or parsed.port not in (None, 80, 443):
+            raise CheckError("Нужна обычная публичная ссылка без логина или нестандартного порта.")
+        url, key, _ = parse_target(raw)
+    except ValueError as ex:
+        raise CheckError("Некорректная ссылка.") from ex
+    is_tg = key.startswith("t.me/")
+    host = urlsplit(url).hostname or ""
+    if not is_tg:
+        public = await _within(3, asyncio.to_thread(siteinfo._public_ip, host), False)
+        if not public:
+            raise CheckError("Не удалось подтвердить публичный адрес сайта.")
+    now = int(time.time())
+    async with _quota_lock:
+        await _quota(user_id, is_admin, pro)
+        slot = await db.run("INSERT INTO check_log(user_id,key,ts) VALUES(?,?,?)", (user_id,key,now))
+    try:
+        target = ingest.dup_key(clean)
+        pid = next((r["id"] for r in await db.q("SELECT id,url FROM projects WHERE status='approved'")
+                    if ingest.dup_key(r["url"]) == target), None)
+        p = await services.get_project(pid, user_id) if pid else None
+        needles = [key]
+        if is_tg and "/" not in key.removeprefix("t.me/"):
+            needles.append("@" + key.removeprefix("t.me/"))
+        async def probe():
+            if p:
+                return p["online"], p["last_check"]
+            async with httpx.AsyncClient() as client:
+                ok, _, code = await monitor.probe(client, url)
+            return (True if ok and code is not None and code < 400 else None), now
+        hit, posts, availability = await asyncio.gather(
+            _within(2, blocklist.local_hit(host), None) if not is_tg else asyncio.sleep(0, None),
+            _within(3, tgindex.search(needles, limit=100), None),
+            _within(6, probe(), (None, None)), return_exceptions=True)
+        hit = hit if isinstance(hit, str) else None
+        coverage = isinstance(posts, list)
+        local = webintel.classify_posts(posts if coverage else [], needles)
+        online, checked_at = availability if isinstance(availability, tuple) else (None, None)
+        warnings, facts = [], []
+        if hit:
+            warnings.append("Домен найден в локальном списке фишинга.")
+        if p:
+            if p["proofs"]:
+                facts.append(f"Принято скриншотов выплат от участников: {p['proofs']}.")
+            if p["paid"]:
+                facts.append(f"Отметили «платит»: {p['paid']}.")
+            if p["unpaid"] or p["scam"]:
+                warnings.append(f"Жалобы в каталоге: не платит — {p['unpaid']}, скам — {p['scam']}.")
+            if p["flag"] or (p.get("risk") or {}).get("level") == "high":
+                warnings.append("Ранее выявлены серьёзные сигналы риска; открой полный отчёт для подробностей.")
+        if local["neg"] or local["scheme"]:
+            warnings.append(f"Тревожные упоминания в локальной базе каналов: {local['neg']}; требуется проверка.")
+        if online == 0:
+            warnings.append("По последней проверке в каталоге проект не отвечает.")
+        if online == 1:
+            facts.append("Публичная страница отвечает" + (" (последний мониторинг каталога)." if p else "."))
+        else:
+            facts.append("Доступность сейчас не подтверждена.")
+        facts.append(f"Упоминаний в своей базе: {local['found']}." if coverage else "Локальный поиск не успел ответить.")
+        if not p or not p["proofs"]:
+            facts.append("Подтверждённых выплат в каталоге нет или недостаточно данных.")
+        return {"key":key,"url":url,"catalog_id":pid,"status":"serious" if hit or (p and p["flag"]) else "warning" if warnings else "unknown",
+                "warnings":warnings,"facts":facts,"sources":[x for x in local["sources"] if x.get("tone") in ("neg","mixed","pos")][:3],
+                "ts":now,"last_check":checked_at,"quick":True}
+    except BaseException:
+        await db.run("DELETE FROM check_log WHERE rowid=?", (slot,))
+        raise
+
+
 def to_text(r: dict) -> str:
     """Короткий ответ для бота (HTML)."""
     from html import escape as e

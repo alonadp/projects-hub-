@@ -2,11 +2,13 @@ import json
 import re
 import statistics
 import time
+from datetime import datetime, timezone
 
 from . import db, risk, terms, webintel
 
 BASE = """
 SELECT p.*,
+ (SELECT post_date FROM notion_review nr WHERE nr.project_id=p.id) AS notion_post_date,
  (SELECT COUNT(*) FROM votes v WHERE v.project_id=p.id AND v.value=1)  AS up,
  (SELECT COUNT(*) FROM votes v WHERE v.project_id=p.id AND v.value=-1) AS down,
  (SELECT COUNT(*) FROM verdicts d WHERE d.project_id=p.id AND d.verdict='paid')   AS paid,
@@ -17,7 +19,7 @@ SELECT p.*,
  (SELECT value FROM votes v WHERE v.project_id=p.id AND v.user_id=:uid) AS my_vote,
  (SELECT verdict FROM verdicts d WHERE d.project_id=p.id AND d.user_id=:uid) AS my_verdict,
  EXISTS(SELECT 1 FROM favorites f WHERE f.project_id=p.id AND f.user_id=:uid) AS my_fav,
- (SELECT COUNT(DISTINCT r.user_id) FROM proofs r WHERE r.project_id=p.id AND r.status='approved') AS proofs,
+ (SELECT COUNT(DISTINCT r.user_id) FROM proofs r WHERE r.project_id=p.id AND r.status='approved' AND r.kind='payout') AS proofs,
  (SELECT AVG(ok)*100.0 FROM checks k WHERE k.project_id=p.id AND k.ts>:since) AS uptime,
  (SELECT COUNT(*) FROM checks k WHERE k.project_id=p.id AND k.ts>:since) AS checks_n
 FROM projects p
@@ -85,7 +87,26 @@ def enrich(r: dict, uid: int) -> dict:
                       page=(site or {}).get("page"), bl=bl)
     if bl and bl.get("hit"):  # в чёрном списке фишинга: доверие не выше 20
         score, level, flag = min(score, 20), "bad", True
+    # Age of a mention is not the project's launch date or proof of operation.
+    dates = []
+    source_date = r.get("notion_post_date") or ""
+    m = re.search(r"Дата поста в таблице:\s*(\d{4}-\d{2}-\d{2})", r.get("description") or "")
+    for d in (source_date, m.group(1) if m else ""):
+        try:
+            if d and datetime.strptime(d, "%Y-%m-%d").date() <= datetime.now(timezone.utc).date():
+                dates.append(d)
+        except ValueError:
+            pass
+    earliest = ((ext or {}).get("web") or {}).get("tg_posts") or {}
+    if earliest.get("earliest"):
+        try:
+            d = datetime.fromtimestamp(earliest["earliest"], timezone.utc).date().isoformat()
+            if d <= datetime.now(timezone.utc).date().isoformat():
+                dates.append(d)
+        except (ValueError, TypeError, OSError, OverflowError):
+            pass
     return {
+        "known_since": min(dates) if dates else "",
         "site": site, "ext": ext, "terms": conditions, "blocklist": bl if bl and bl.get("hit") else None,
         "risk": rk, "domain_created": r["domain_created"],
         "domain": risk.domain_info(r["url"], r["domain_created"], now), "ssl_state": r["ssl_state"],
@@ -130,7 +151,7 @@ async def earn_stats(pid: int, uid: int) -> dict:
     """Что реально получают люди: медиана дохода в день (в $) по отчётам пользователей. До 3 отчётов цифру не показываем."""
     rows = await db.q(
         """SELECT e.user_id, e.amount, e.days,
-                  EXISTS(SELECT 1 FROM proofs r WHERE r.project_id=e.project_id AND r.user_id=e.user_id AND r.status='approved') AS pr
+                  EXISTS(SELECT 1 FROM proofs r WHERE r.project_id=e.project_id AND r.user_id=e.user_id AND r.status='approved' AND r.kind='payout') AS pr
            FROM earnings e WHERE e.project_id=?""", (pid,))
     daily = sorted(r["amount"] / r["days"] for r in rows)
     mine = next(({"amount": r["amount"], "days": r["days"]} for r in rows if r["user_id"] == uid), None)

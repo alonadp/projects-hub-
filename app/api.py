@@ -52,6 +52,7 @@ class ClaimIn(BaseModel):
 class ProofIn(BaseModel):
     image: str = Field(min_length=100, max_length=3_000_000)  # dataURL (jpeg/png)
     note: str = Field(default="", max_length=200)
+    kind: str = Field(default="payout", pattern="^(payout|experience)$")
 
 
 class PayIn(BaseModel):
@@ -184,6 +185,15 @@ async def check_link(body: CheckIn, user=Depends(current_user)):
         return await check.run(body.url, user["id"], bool(user["is_admin"]), pro)
     except check.CheckError as ex:
         raise HTTPException(ex.code, str(ex))
+
+
+@router.post("/check/quick")
+async def quick_check_link(body: CheckIn, user=Depends(current_user)):
+    pro = (await db.q1("SELECT pro_until FROM users WHERE id=?", (user["id"],)) or {}).get("pro_until", 0) > time.time()
+    try:
+        return await check.run_quick(body.url, user["id"], bool(user["is_admin"]), pro)
+    except check.CheckError as ex:
+        raise HTTPException(ex.code, str(ex)) from ex
 
 
 @router.get("/match")
@@ -545,8 +555,9 @@ PROOF_DIR = os.path.join(os.path.dirname(config.DB_PATH) or ".", "proofs")
 
 @router.get("/projects/{pid}/proofs")
 async def proofs(pid: int, user=Depends(current_user)):
+    await _approved_project(pid)
     rows = await db.q(
-        """SELECT r.id, r.note, r.created_at, u.first_name, u.username FROM proofs r JOIN users u ON u.id=r.user_id
+        """SELECT r.id, r.note, r.kind, r.created_at, u.first_name, u.username FROM proofs r JOIN users u ON u.id=r.user_id
            WHERE r.project_id=? AND r.status='approved' ORDER BY r.created_at DESC LIMIT 12""", (pid,))
     return {"items": rows}
 
@@ -588,7 +599,7 @@ async def add_proof(pid: int, body: ProofIn, user=Depends(current_user)):
         raise HTTPException(400, "Нужна картинка JPG или PNG")
     if len(raw) > 2_000_000:
         raise HTTPException(400, "Картинка слишком большая")
-    if await db.q1("SELECT 1 x FROM proofs WHERE project_id=? AND user_id=? AND (status='pending' OR (status='approved' AND created_at>?))", (pid, user["id"], int(time.time())-7*86400)):
+    if await db.q1("SELECT 1 x FROM proofs WHERE project_id=? AND user_id=? AND kind=? AND (status='pending' OR (status='approved' AND created_at>?))", (pid, user["id"], body.kind, int(time.time())-7*86400)):
         raise HTTPException(409, "Есть пруф на модерации или принятый за последние 7 дней")
     day = await db.q1("SELECT COUNT(*) n FROM proofs WHERE user_id=? AND created_at>?", (user["id"], int(time.time()) - 86400))
     if day["n"] >= 5:
@@ -597,8 +608,8 @@ async def add_proof(pid: int, body: ProofIn, user=Depends(current_user)):
     if await db.q1("SELECT 1 x FROM proofs WHERE sha=? AND status IN ('pending','approved')", (sha,)):
         raise HTTPException(409, "Этот скриншот уже присылали. Нужен свой")
     os.makedirs(PROOF_DIR, exist_ok=True)
-    rid = await db.run("INSERT INTO proofs(project_id, user_id, file, note, created_at, sha) VALUES(?,?,?,?,?,?)",
-                       (pid, user["id"], "tmp", body.note.strip(), int(time.time()), sha))
+    rid = await db.run("INSERT INTO proofs(project_id, user_id, file, note, created_at, sha, kind) VALUES(?,?,?,?,?,?,?)",
+                       (pid, user["id"], "tmp", body.note.strip(), int(time.time()), sha, body.kind))
     fname = f"{rid}.{ext}"
     with open(os.path.join(PROOF_DIR, fname), "wb") as f:
         f.write(raw)
