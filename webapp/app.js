@@ -203,7 +203,7 @@ const TILES = [
 ];
 function homeView() {
   return `
-  <header class="brandbar"><div class="brandmark">${ic('shield', 23)} RADARAPPS</div><button class="btn sm" data-act="tab" data-key="profile" aria-label="Профиль">${ic('t_profile', 22)}</button></header>
+  <header class="brandbar"><div class="brandmark"><img class="brandcat" src="/radar-cat.png" alt="" width="32" height="26"> RADARAPPS</div><button class="btn sm" data-act="tab" data-key="profile" aria-label="Профиль">${ic('t_profile', 22)}</button></header>
   <div class="brandintro"><h1>Проекты для заработка</h1><p>Найди подходящий. Смотри условия, отзывы и реальные скрины.</p></div>
   ${catalogFilters(false)}
   <div id="feat">${featHtml()}</div>
@@ -1133,9 +1133,42 @@ document.addEventListener('keydown', ev => {
 });
 if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); else if (S.tab === 'live') actions.tab({dataset:{key:'catalog'}}); else if (S.section) actions.home(); });
 
+/* ───────── короткая заставка первого входа ───────── */
+function startEntry() {
+  const scene = $('#entry-scene');
+  if (!scene) return;
+  const ref = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+  if (params.get('p') || /^p_\d+$/.test(ref) ||
+      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  try {
+    if (window.sessionStorage.getItem('radar-entry-v1')) return;
+    window.sessionStorage.setItem('radar-entry-v1', '1');
+  } catch (_) { /* Telegram storage may be unavailable; don't block the app. */ }
+  scene.hidden = false;
+  let leaving = false, timeout;
+  const onEscape = e => { if (e.key === 'Escape') leave(); };
+  function leave() {
+    if (leaving) return;
+    leaving = true; clearTimeout(timeout);
+    document.removeEventListener('keydown', onEscape);
+    const mascot = scene.querySelector('.entry-mascot'), target = $('.brandcat');
+    if (mascot && target) {
+      const m = mascot.getBoundingClientRect(), t = target.getBoundingClientRect();
+      scene.style.setProperty('--entry-dx', `${t.left+t.width/2-m.left-m.width/2}px`);
+      scene.style.setProperty('--entry-dy', `${t.top+t.height/2-m.top-m.height/2}px`);
+    }
+    scene.classList.add('entry-leaving');
+    setTimeout(() => { scene.hidden = true; }, 430);
+  }
+  $('#entry-skip').addEventListener('click', leave, { once:true });
+  document.addEventListener('keydown', onEscape);
+  timeout = setTimeout(leave, 1850);
+}
+
 /* ───────── старт ───────── */
 const me0Quiz = () => !S.quiz;
 (async function boot() {
+  startEntry();
   try {
     const me = await api('/me');
     S.me = me.user; S.cats = me.categories; S.me_bot = me.bot; SIMPLE = me.simple !== false; S.dealsEnabled = me.deals_enabled === true;

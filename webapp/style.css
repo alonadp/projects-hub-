@@ -413,3 +413,40 @@ i{font-style:normal}
 @keyframes scout-arrive{from{opacity:0;transform:translateY(5px) scale(.94)}to{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes scout-alert{0%,100%{transform:rotate(0)}35%{transform:rotate(-5deg)}65%{transform:rotate(3deg)}}
 @media(prefers-reduced-motion:reduce){.cat-radar img,.cat-radar .cat-sweep{animation:none!important}}
+
+
+/* Launch: the scout springs up, looks around and tucks into the catalog.
+   No video, external assets, or network dependency; all animation is transform/opacity. */
+.brandcat{width:32px;height:26px;object-fit:contain;display:block}
+.entry-scene[hidden]{display:none}
+.entry-scene{position:fixed;inset:0;z-index:1000;overflow:hidden;background:#08090d;color:#f3f5ee;isolation:isolate;--entry-dx:-39vw;--entry-dy:-55vh}
+.entry-top{position:absolute;z-index:4;top:max(24px,env(safe-area-inset-top));left:24px;right:24px;display:flex;align-items:center;justify-content:space-between;gap:8px;font:800 13px/1 var(--display);letter-spacing:.04em}
+.entry-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#b8ff3c;margin-left:5px;vertical-align:2px;box-shadow:0 0 12px #b8ff3c}
+.entry-top button{font:600 12px/1.2 Manrope,sans-serif;color:#a6a9b1;padding:9px 0 9px 8px}
+.entry-copy{position:absolute;left:clamp(22px,7vw,48px);right:16px;top:19%;z-index:3;animation:entry-copy-in .46s .32s cubic-bezier(.2,.8,.2,1) both}
+.entry-kicker{font:800 10px var(--display);color:#b8ff3c;letter-spacing:.14em;margin-bottom:14px}
+.entry-kicker span{display:inline-block;width:18px;height:1px;background:#b8ff3c;margin-right:4px;vertical-align:3px}
+.entry-title{font:800 clamp(29px,7.8vw,46px)/1.2 var(--display);letter-spacing:-.056em}
+.entry-title em{font-style:normal;color:#b8ff3c}
+.entry-copy p{font-size:13px;color:#a6a9b1;margin-top:12px}
+.entry-mascot{position:absolute;left:50%;width:min(90vw,410px,55vh);aspect-ratio:1;bottom:4%;transform:translateX(-50%);transform-origin:center;isolation:isolate;animation:entry-pop .65s cubic-bezier(.15,.85,.25,1.16) both}
+.entry-cat{position:absolute;inset:11%;width:78%;height:78%;filter:drop-shadow(0 0 18px #b8ff3c26);animation:entry-hover 1.15s .65s ease-in-out both}
+.entry-rings{position:absolute;inset:1%;border-radius:50%;border:1px solid #b8ff3c55;background:repeating-radial-gradient(circle,transparent 0 17%,#b8ff3c18 17.3% 17.7%,transparent 18% 24%);overflow:hidden;opacity:.8}
+.entry-rings i{position:absolute;inset:0;background:conic-gradient(from 0deg,transparent 0 75%,#b8ff3c32 100%);border-radius:50%;animation:spin360 2s linear infinite}
+.entry-coordinate{position:absolute;bottom:0;font:700 9px var(--display);color:#9ac752;letter-spacing:.08em}
+.entry-coord-left{left:5%}.entry-coord-right{right:5%}
+.entry-pupil{animation:entry-look 1.35s .45s ease-in-out both}
+.entry-eyes{transform-box:fill-box;transform-origin:center;animation:entry-blink .18s 1.18s ease-in-out both}
+@keyframes entry-pop{0%{opacity:0;transform:translate(-50%,100%) scale(.85)}70%{opacity:1;transform:translate(-50%,-5%) scale(1.04)}100%{opacity:1;transform:translate(-50%,0) scale(1)}}
+@keyframes entry-copy-in{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+@keyframes entry-look{0%,100%{transform:translateX(0)}22%{transform:translateX(-11px)}60%{transform:translateX(11px)}}
+@keyframes entry-blink{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.08)}}
+@keyframes entry-hover{0%,100%{transform:rotate(0)}40%{transform:rotate(-3deg)}75%{transform:rotate(2deg)}}
+.entry-leaving{animation:entry-out .43s ease-in both;pointer-events:none}
+.entry-leaving .entry-mascot{animation:entry-dock .43s cubic-bezier(.4,0,.9,.7) both}
+.entry-leaving .entry-copy,.entry-leaving .entry-top,.entry-leaving .entry-rings,.entry-leaving .entry-coordinate{animation:entry-fade .25s ease-out both}
+@keyframes entry-dock{from{transform:translateX(-50%) scale(1)}to{transform:translate(calc(-50% + var(--entry-dx)),var(--entry-dy)) scale(.10)}}
+@keyframes entry-fade{to{opacity:0}}
+@keyframes entry-out{0%,35%{opacity:1}100%{opacity:0}}
+@media(max-height:500px){.entry-copy{top:17%}.entry-title{font-size:26px}.entry-mascot{width:min(44vh,260px);bottom:2%}.entry-copy p{margin-top:5px}}
+@media(prefers-reduced-motion:reduce){.entry-scene{display:none!important}}
