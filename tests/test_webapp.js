@@ -12,7 +12,7 @@ S.items=[{id:1,name:'Демо',short_desc:'<>',category:'tasks',up:1,down:0,paid
 S.live={ts:1700000000,items:[{id:1,name:'Демо',state:'alert',label:'Новые жалобы',signal_ts:1699999990,proof_ts:0,complaints:1,watching:false,signals:[{label:'Проблема',note:'<script>alert(1)</script>',ts:1699999990}]}],pending:[]};
 `,ctx);
 const home=vm.runInContext('homeView()',ctx);
-assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'));assert(home.includes('Проекты для заработка'));assert(home.includes('id="q"'));assert(home.includes('Выплаты не подтверждены'));assert(!home.includes('Мин. вывод: не указан'));assert(home.includes('Без вложений'));
+assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'));assert(home.includes('Радар проектов'));assert(home.includes('id="q"'));assert(home.includes('Выплаты не подтверждены'));assert(!home.includes('Мин. вывод: не указан'));assert(home.includes('Без вложений'));
 const live=vm.runInContext('liveView()',ctx);
 assert(live.includes('signalpoint alert'));assert(live.includes('Отчёт')===false);assert(live.includes('Новые жалобы'));assert(live.includes('&lt;script&gt;'));assert(!live.includes('<script>alert(1)</script>'));
 console.log('Home and live radar templates render, and escape untrusted notes.');
@@ -69,7 +69,7 @@ function entryHarness({saved=false,reduced=false,query='',force=false}={}) {
   vm.runInContext(source+'\nstartEntry('+force+')',cx);return {scene,view,tabs,composer,start,timers,events,storage};
 }
 let welcome=entryHarness();assert.equal(welcome.scene.hidden,false);assert.equal(welcome.view.inert,true);assert.equal(welcome.timers.length,0);
-welcome.events.start();assert.equal(welcome.storage.get('radar-welcome-v2-local'),'1');assert.equal(welcome.timers[0].ms,900);welcome.timers[0].fn();
+welcome.events.start();assert.equal(welcome.storage.get('radar-welcome-v2-local'),'1');assert.equal(welcome.timers[0].ms,320);welcome.timers[0].fn();
 assert(welcome.scene.hidden);assert.equal(welcome.view.inert,false);
 assert(entryHarness({saved:true}).scene.hidden);assert(entryHarness({query:'?p=123'}).scene.hidden);assert(!entryHarness({saved:true,force:true}).scene.hidden);
 let noMotion=entryHarness({reduced:true});assert(!noMotion.scene.hidden);noMotion.events.start();assert(noMotion.scene.hidden);
@@ -81,18 +81,19 @@ for(const removed of ['Есть пруфы','Есть отзывы о выпла
 assert(entry.includes('scout-blink.webp'));assert(fs.existsSync('webapp/scout-blink.webp'));
 console.log('Compact filters and real blink asset present.');
 
-const coords={};let attached=false;
-const flightNode={style:{setProperty(k,v){coords[k]=v;}},setAttribute(){},appendChild(){},className:''};
-const sourceImage={complete:true,naturalWidth:760,naturalHeight:950,getBoundingClientRect:()=>({left:20,top:260,width:350,height:400}),cloneNode:()=>({})};
-const targetImage={getBoundingClientRect:()=>({left:270,top:18,width:94,height:118})};
-const flightCtx=vm.createContext({window:{innerWidth:390,innerHeight:750},document:{body:{appendChild(el){attached=el===flightNode;}},createElement:()=>flightNode,querySelector:()=>null,addEventListener(){}},location:{search:''},URLSearchParams,URL,console,setTimeout,clearTimeout,sourceImage,targetImage});
-vm.runInContext(source,flightCtx);
-assert(vm.runInContext('entryFlight({querySelector:()=>sourceImage},targetImage)',flightCtx));
-assert(attached);assert.equal(flightNode.style.width,'320px');
-assert(Math.abs(parseFloat(coords['--flight-ts'])-94/320)<.001);
-assert.equal(coords['--flight-cs'],'0.475');
-console.log('Scout transition uses actual image geometry, center and header coordinates.');
 
-const deck=vm.runInContext('radarDeckHtml(S.items)',ctx);
-assert(deck.includes('radar-flying-card'));assert(deck.includes('data-project="1"'));assert(deck.includes('Демо'));assert(entry.includes('id="radar-scene"'));assert(entry.includes('Радар проектов'));
-console.log('Distinct radar stage renders actual projects, no invented names.');
+const gallery=vm.runInContext('listHtml()',ctx);
+assert(gallery.includes('data-act="open" data-id="1"'));
+assert(gallery.includes('/api/projects/1/art'));
+assert(gallery.includes('project-art-img'));
+assert(gallery.includes('🎯'));
+assert(!entry.includes('id="radar-scene"'));
+vm.runInContext("S.items.push({id:2,name:'Second',category:'games',created_at:2}); S.items.push({id:3,name:'Third',category:'banks',created_at:3})",ctx);
+const more=vm.runInContext('listHtml()',ctx);
+for(const id of [1,2,3]) {
+  assert(more.includes('data-act="open" data-id="'+id+'"'));
+  assert(more.includes('/api/projects/'+id+'/art'));
+}
+assert(more.includes('🏦'));
+assert(more.includes('🕹️'));
+console.log('All actual projects form the actionable gallery; public artwork and category fallback render.');

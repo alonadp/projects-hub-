@@ -8,10 +8,10 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import check, config, db, deals, ingest, live_radar, match, risk, services, siteinfo, social, webintel
+from . import check, config, db, deals, ingest, live_radar, match, risk, services, siteinfo, social, webintel, project_art
 from .auth import current_user
 from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
                   notify_admins_proof, notify_users)
@@ -225,6 +225,20 @@ async def projects(cat: str = "all", q: str = "", sort: str = "trust", user=Depe
     featured = [p for p in allp if p["featured"]]
     featured.sort(key=lambda p: -p["featured_until"])
     return {"items": items, "total": len(items), "featured": featured[:10]}
+
+
+@router.get("/projects/{pid}/art")
+async def project_image(pid: int):
+    """Public artwork only for published catalogue records, never referral URLs."""
+    p = await db.q1("SELECT url,tg_url FROM projects WHERE id=? AND status='approved'", (pid,))
+    name = project_art.public_profile(p["url"], p["tg_url"]) if p else ""
+    result = await project_art.artwork(name) if name else None
+    if result is None:
+        return Response(status_code=404, headers={"Cache-Control": "public, max-age=900"})
+    data, media = result
+    return Response(data, media_type=media, headers={
+        "Cache-Control": "public, max-age=43200", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/projects/{pid}")

@@ -196,12 +196,20 @@ const TILES = [
   { key: 'passive', name: 'Пассивный<br>доход', c: '#f4f1ea', test: p => p.category === 'sms' || p.category === 'traffic' },
   { key: 'games', name: 'Игры<br>и майнинг', c: '#f4f1ea', test: p => p.category === 'games' || p.category === 'mining' },
 ];
+const ART_SYMBOL = {sms:'📱',traffic:'⚡',mining:'⛏️',airdrop:'🪂',tgapps:'🎮',bots:'🤖',tasks:'🎯',games:'🕹️',banks:'🏦',crypto_cards:'💳',other:'✨'};
+function projectArt(p, small=false) {
+  const id=Number(p.id);
+  const symbol=ART_SYMBOL[p.category] || ART_SYMBOL.other;
+  // Image source is our read-only public-art endpoint for approved projects.
+  // Failed/unavailable source leaves a clearly generic category illustration.
+  return `<span class="project-art ${small?'project-art-small':''}" aria-hidden="true"><span>${symbol}</span><img class="project-art-img" src="/api/projects/${id}/art" alt="" loading="lazy" decoding="async"></span>`;
+}
 function mosaicCard(p, index=0) {
   const id = Number(p.id), cat = S.cats.find(c=>c.key === p.category);
   const label = cat ? cat.name : 'Проект';
   const warning = Boolean(p.flag || p.scam || p.unpaid || (p.risk && p.risk.level === 'high'));
   return `<article class="mosaic-card" style="--tile-color:${color(p.name)};--tile-i:${Math.min(index,9)}" data-act="open" data-id="${id}">
-    <div class="mosaic-top"><span class="mosaic-ico">${IC[p.category] ? ic(p.category,26) : esc(p.name.charAt(0).toUpperCase())}</span>
+    <div class="mosaic-top">${projectArt(p)}
       <button class="mosaic-star ${p.my_fav?'on':''}" data-act="tilefav" data-id="${id}" aria-label="${p.my_fav?'Убрать из избранного':'В избранное'}" aria-pressed="${!!p.my_fav}">${ic(p.my_fav?'star':'staro',20)}</button>
     </div>
     <button class="mosaic-name" data-act="open" data-id="${id}">${esc(p.name)} ${vbadge(p,12)}</button>
@@ -213,7 +221,7 @@ function mosaicCard(p, index=0) {
 }
 function homeView() {
   return `
-  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Проекты для заработка · отзывы</div></div><div class="brand-scout" aria-hidden="true"><img class="brandcat" src="/scout-cat.webp" alt="" width="760" height="950"><span></span></div></header>
+  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Радар проектов · отзывы</div></div><div class="brand-scout" aria-hidden="true"><img class="brandcat" src="/scout-cat.webp" alt="" width="760" height="950"><span></span></div></header>
   ${catalogFilters(false)}
   <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>
@@ -262,7 +270,7 @@ function listHtml() {
   if (!list.length) return '<div class="empty">Ничего не найдено.<br>Добавь проект — он появится после модерации.</div>';
   const arrival = S.revealMosaic;
   if (arrival) S.revealMosaic = false;
-  return `<div class="found">Найдено: ${list.length}</div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
+  return `<div class="found"><span>Проекты</span><small>${list.length}</small></div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
 }
 const DEAL_SECTIONS = [['vibe', '🤖 Вайбкодерам'], ['ua', '🇺🇦 Акции Украины']];
 function dealCard(d) {
@@ -1132,6 +1140,9 @@ async function reloadComments() {
   S.comments = c.items; S.project.comments = c.items.length; syncItem(S.project); paintComments();
 }
 
+document.addEventListener('load', ev => {
+  if(ev.target.matches?.('.project-art-img')) ev.target.classList.add('loaded');
+}, true);
 document.addEventListener('click', async ev => {
   const el = ev.target.closest('[data-act]');
   if (!el || !actions[el.dataset.act]) return;
@@ -1164,89 +1175,6 @@ document.addEventListener('keydown', ev => {
 });
 if (tg) tg.BackButton.onClick(() => { if (!$('#sheet').hidden) closeSheet(); else if (S.pid != null) closeProject(); else if (S.tab === 'live') actions.tab({dataset:{key:'catalog'}}); else if (S.section) actions.home(); });
 
-/* Full radar cinematic: real catalogue items fly in and land in their own tiles. */
-function radarDeckHtml(list) {
-  return list.slice(0,7).map((p,i)=>{
-    const cat=S.cats.find(c=>c.key===p.category);
-    return `<div class="radar-flying-card radar-slot-${i}" data-project="${Number(p.id)}" style="--tile-color:${color(p.name)};--i:${i}">
-      <span class="mosaic-ico">${IC[p.category]?ic(p.category,26):esc(p.name.charAt(0).toUpperCase())}</span>
-      <div><b>${esc(p.name)}</b><small>${esc(cat?cat.name:'Проект')}</small></div><i>›</i>
-    </div>`;
-  }).join('');
-}
-function landRadarCards(stage) {
-  const flying=Array.from(stage.querySelectorAll('.radar-flying-card'));
-  const ghosts=[];
-  for(const card of flying){
-    const id=Number(card.dataset.project);
-    const dest=Number.isFinite(id)?document.querySelector(`.mosaic-card[data-id="${id}"]`):null;
-    const src=card.getBoundingClientRect();
-    if(src.width<1||src.height<1)continue;
-    const end=dest?dest.getBoundingClientRect():null;
-    const targetVisible=end&&end.top<window.innerHeight&&end.bottom>0;
-    const dx=targetVisible?end.left+end.width/2-src.left-src.width/2:0;
-    const dy=targetVisible?end.top+end.height/2-src.top-src.height/2:window.innerHeight-src.top+25;
-    const ghost=card.cloneNode(true);
-    ghost.className='radar-land-card';
-    ghost.setAttribute('aria-hidden','true');
-    Object.assign(ghost.style,{left:src.left+'px',top:src.top+'px',width:src.width+'px',height:src.height+'px'});
-    ghost.style.setProperty('--land-x',dx+'px');ghost.style.setProperty('--land-y',dy+'px');
-    ghost.style.setProperty('--land-scale',targetVisible?String(end.width/src.width):'.65');
-    document.body.appendChild(ghost);ghosts.push(ghost);
-  }
-  return ghosts;
-}
-function playRadarScene(scene,finish) {
-  const stage=$('#radar-scene'),deck=$('#radar-deck');
-  const projects=filtered();
-  if(!stage||!deck||!projects.length)return false;
-  stage.classList.remove('radar-landing');deck.innerHTML=radarDeckHtml(projects);
-  stage.hidden=false;
-  document.body.classList.add('radar-playing');
-  scene.classList.add('entry-to-radar');
-  // The deck is deliberately visible as a distinct, short cinematic beat.
-  setTimeout(()=>{scene.hidden=true;},320);
-  setTimeout(()=>{
-    const ghosts=landRadarCards(stage);
-    const cat=entryFlight(stage,$('.brandcat'),true);
-    if(cat)document.body.classList.add('entry-transition');
-    stage.classList.add('radar-landing');
-    document.body.classList.add('radar-reveal');
-    setTimeout(()=>{
-      ghosts.forEach(el=>el.remove());if(cat)cat.remove();
-      stage.hidden=true;stage.classList.remove('radar-landing');deck.innerHTML='';
-      document.body.classList.remove('radar-playing');document.body.classList.remove('radar-reveal');
-      finish(false);
-    },690);
-  },1230);
-  return true;
-}
-
-/* Real image transition: shrink into a centered scout, then dock into the header. */
-function entryFlight(scene, target,direct=false) {
-  const source=scene.querySelector('.entry-cat:not(.entry-blink)');
-  if(!source || !source.complete || !source.naturalWidth) return null;
-  function imageBox(el,bottom) {
-    const r=el.getBoundingClientRect(),ratio=source.naturalWidth/source.naturalHeight;
-    const w=Math.min(r.width,r.height*ratio),h=w/ratio;
-    return {left:r.left+(r.width-w)/2,top:r.top+(bottom?r.height-h:(r.height-h)/2),width:w,height:h};
-  }
-  const from=imageBox(source,true);
-  if(from.width<1||from.height<1)return null;
-  const center={x:window.innerWidth/2,y:window.innerHeight*.47};
-  const to=target?imageBox(target,false):null;
-  const cx=from.left+from.width/2,cy=from.top+from.height/2;
-  const scale=Math.min(1,190/from.height);
-  const tx=to?to.left+to.width/2:center.x,ty=to?to.top+to.height/2:center.y;
-  const endScale=to?to.width/from.width:scale;
-  const flight=document.createElement('div');flight.className='entry-flight'+(direct?' entry-flight-direct':'');flight.setAttribute('aria-hidden','true');
-  const img=source.cloneNode(false);img.className='';flight.appendChild(img);
-  Object.assign(flight.style,{left:from.left+'px',top:from.top+'px',width:from.width+'px',height:from.height+'px'});
-  for(const [k,v] of Object.entries({'--flight-cx':(center.x-cx)+'px','--flight-cy':(center.y-cy)+'px','--flight-cs':String(scale),'--flight-tx':(tx-cx)+'px','--flight-ty':(ty-cy)+'px','--flight-ts':String(endScale)})) flight.style.setProperty(k,v);
-  document.body.appendChild(flight);
-  return flight;
-}
-
 /* ───────── интерактивное знакомство с сообществом ───────── */
 function startEntry(force=false) {
   const scene = $('#entry-scene');
@@ -1266,22 +1194,15 @@ function startEntry(force=false) {
     try {window.localStorage.setItem(key,'1');} catch (_) {}
     document.removeEventListener('keydown',onEscape); start.removeEventListener('click',leave);
     const reduced=window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let flight=null;
-    const target=$('.brandcat');
     const finish=(reveal=!reduced)=>{
       scene.hidden=true; start.disabled=false; S.revealMosaic=reveal;
-      if(flight)flight.remove();
       document.body.classList.remove('entry-open');document.body.classList.remove('entry-transition');
       ['#view','#tabs','#composer'].forEach(sel=>{const e=$(sel);if(e)e.inert=false;});
       if(S.me && S.tab==='catalog' && S.pid==null) render();
     };
     if(reduced){finish(false);return;}
-    if(playRadarScene(scene,finish))return;
-    // No real rows yet: never invent project names. Open the catalog normally.
-    flight=entryFlight(scene,target);
-    if(flight)document.body.classList.add('entry-transition');
-    scene.classList.add('entry-leaving');
-    setTimeout(finish,900);
+    scene.classList.add('entry-to-radar');
+    setTimeout(()=>finish(true),320);
   }
   start.disabled=false; start.addEventListener('click',leave);
   document.addEventListener('keydown',onEscape);
