@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 os.environ["BOT_TOKEN"] = ""
-from app import config, db
+from app import config, db, jobs
 from app.main import app
 
 
@@ -52,6 +52,23 @@ class AdminProjects(unittest.IsolatedAsyncioTestCase):
         await self.q(20,'POST','/api/radar/run',status=403)
         await self.q(10,'GET','/api/radar')
 
+    async def test_manual_owner_submission_reuses_pending_and_keeps_referral(self):
+        pending=await db.run("INSERT INTO projects(name,category,short_desc,url,status,created_at) VALUES('Candidate','tasks','Old description','https://t.me/new_bot?start=stranger','pending',0)")
+        body={**self.body,"name":"Owner's project","url":"https://t.me/new_bot?start=owner_123"}
+        await self.q(20,"POST","/api/projects",body,403)
+        r=await self.q(10,"POST","/api/projects",body)
+        self.assertEqual(r,{"id":pending,"status":"approved"})
+        p=await self.q(20,"GET",f"/api/projects/{pending}")
+        self.assertEqual(p["url"],body["url"])
+        self.assertEqual(p["name"],body["name"])
+        await self.q(10,"POST","/api/projects",body,409)
+
+    async def test_scheduled_radar_collects_promos_not_candidates(self):
+        with patch.object(config,"RADAR",True), patch("app.tgindex.count",new=AsyncMock(return_value=1)), patch("app.radar.collect_promos",new=AsyncMock(return_value=4)) as codes, patch("app.radar.run",new=AsyncMock()) as projects:
+            await jobs.refresh_indexed_promos()
+            codes.assert_awaited_once()
+            projects.assert_not_awaited()
+
     async def test_archive_restore_preserves_id_ref_reviews(self):
         pid=self.pid; await self.q(20,"POST",f"/api/projects/{pid}/comments",{"text":"Тестовый отзыв"})
         await self.q(20,"POST",f"/api/admin/projects/{pid}/status",{"action":"archive"},403)
@@ -83,7 +100,7 @@ class AdminProjects(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(author["url"],"https://t.me/NeGaDaiBot?start=owner")
         self.assertNotIn("trust",author)
         self.assertNotIn("proofs",author)
-        await self.q(20,"POST","/api/projects",{**self.body,"category":"author","url":"https://t.me/other_bot"},400)
+        await self.q(20,"POST","/api/projects",{**self.body,"category":"author","url":"https://t.me/other_bot"},403)
         await self.q(10,"PATCH",f"/api/admin/projects/{self.pid}",{**self.body,"category":"author"})
         catalog=await self.q(20,"GET","/api/projects")
         self.assertEqual(catalog["items"],[])
@@ -91,7 +108,7 @@ class AdminProjects(unittest.IsolatedAsyncioTestCase):
 
     async def test_community_chat_is_separate_and_admin_managed(self):
         body={"name":"Чат по играм","category":"community","short_desc":"Обсуждение игр","url":"https://t.me/example_games_chat","tg_url":"","description":""}
-        await self.q(20,"POST","/api/projects",body,400)
+        await self.q(20,"POST","/api/projects",body,403)
         await self.q(10,"POST","/api/projects",{**body,"url":"https://example.org"},400)
         cid=(await self.q(10,"POST","/api/projects",body))["id"]
         p=await self.q(20,"GET","/api/projects")

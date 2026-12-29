@@ -43,12 +43,13 @@ assert(promo.includes('Искать по названию'));assert(promo.includ
 assert(promo.includes('Активация кодов не проверена'));assert(promo.includes('Копировать'));
 assert(promo.indexOf('LATEST')<promo.indexOf('CAT2026'));assert.equal((promo.match(/<code>LATEST<\/code>/g)||[]).length,1);
 for(const noise of ['https://t.me/','demo_channel','foreign_channel','Чужой рекламный текст','onerror','каналов','STALE','Одобрить','t.me/example_bot']) assert(!promo.includes(noise), noise);
-const projects=vm.runInContext('radarBlock()',ctx);
-assert(projects.includes('Одобрить'));assert(!projects.includes('CAT2026'));assert(!projects.includes('Промокоды'));
+assert(!source.includes('function radarBlock('));
+assert(!source.includes("api('/radar/run'"));
+assert(!source.includes('Предложить проект'));
 vm.runInContext('S.me.is_admin=false',ctx);
-assert.equal(vm.runInContext('radarBlock()',ctx),'');
 assert(vm.runInContext('promosBlock()',ctx).includes('CAT2026'));
 assert(vm.runInContext('homeView()',ctx).includes('data-act="openpromos"'));
+assert(!vm.runInContext('homeView()',ctx).includes('data-act="addproject"'));
 vm.runInContext('S.me.is_admin=true',ctx);
 console.log('Recent promo codes are sorted, deduplicated, copyable and never display source posts or channels.');
 
