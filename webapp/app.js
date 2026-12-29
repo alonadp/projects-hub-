@@ -16,7 +16,7 @@ const S = {
   tab: 'catalog', me: null, cats: [],
   section: null, cat: 'all', sort: 'new', q: '', flt: {},
   items: null, authorProjects: [], communityChats: [], fav: null, feed: null, board: null, boardTab: 'projects',
-  deals: {}, dealSection: 'vibe', dealsEnabled: false, radarTab: 'projects', promoQuery: '', promoSearch: null,
+  deals: {}, dealSection: 'vibe', dealsEnabled: false, promoList: null, promoQuery: '', promoSearch: null,
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null, live: null, liveFilter: "all", watch: {},
 };
@@ -248,6 +248,7 @@ function homeView() {
   <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Радар проектов · отзывы</div></div><div class="brand-scout" aria-hidden="true"><div class="cat-orbit"></div><div class="cat-sweep"></div><img class="brandcat" src="/rabbit-idle.webp" alt="" width="280" height="302"></div></header>
   ${S.me?.is_admin?adminBar():''}
   ${catalogFilters(false)}
+  <div class="promo-shortcut"><button data-act="openpromos">Промокоды →</button></div>
   <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>
   <div id="author-projects">${authorHtml()}</div>
@@ -885,31 +886,49 @@ async function buy(kind, pid) {
   };
   if (tg && tg.openInvoice) tg.openInvoice(r.link, done); else openLink(r.link);
 }
+// Keep Telegram source URLs and quoted posts in the backend, not in the code list.
+function promoServiceLabel(service, fallback='') {
+  const plain=String(service||fallback||'').trim().replace(/^https?:\/\//i,'').replace(/^(?:t\.me|telegram\.me)\//i,'').replace(/^@/,'').split(/[?#]/)[0];
+  return plain || 'Проект не определён';
+}
+function visiblePromoRows(rows, days=7, now=Date.now()/1000) {
+  const seen=new Set();
+  return [...(rows||[])].filter(p=>p.code && Number(p.last_ts)>=now-days*86400 && Number(p.last_ts)<=now+300)
+    .sort((a,b)=>Number(b.last_ts)-Number(a.last_ts))
+    .filter(p=>{
+      const key=String(p.code)+'|'+promoServiceLabel(p.service).toLowerCase();
+      if(seen.has(key))return false;
+      seen.add(key);return true;
+    });
+}
+function promoCard(p, fallback) {
+  return `<article class="promo-code-card">
+    <div class="promo-code-meta"><span>${esc(promoServiceLabel(p.service,fallback))}</span><small>${p.kind==='cipher'?'Шифр · ':''}${esc(ago(p.last_ts))}</small></div>
+    <div class="promo-code-row"><code>${esc(p.code)}</code><button class="btn main" data-act="copycode" data-code="${esc(p.code)}" aria-label="Скопировать промокод">${ic('copy',16)} Копировать</button></div>
+  </article>`;
+}
 function radarBlock() {
   if (!S.me || !S.me.is_admin) return '';
-  const R = S.radar, promoTab = S.radarTab === 'promos';
+  const R = S.radar;
   const items = R ? R.items.map(i => `<div class="cb" style="margin:8px 0;padding:10px 0;border-bottom:1px solid var(--line)"><div class="ch"><b>${esc(i.name)}</b><span>каналов: ${i.chans}</span></div>
       <div class="muted" style="font-size:12.5px;overflow-wrap:anywhere;word-break:normal">${esc(i.short_desc || '')}<br>${esc(i.url)}</div>
       <div class="two" style="margin-top:8px"><button class="btn main" data-act="radarok" data-id="${i.id}">Одобрить</button><button class="btn" data-act="radarno" data-id="${i.id}">Отклонить</button></div></div>`).join('') : '';
-  const promoRows = S.promoSearch ? S.promoSearch.promos : (R ? R.promos : []);
-  const promos = promoRows.map(p => `<div class="box" style="margin:10px 0">
-      <div class="rrow"><span class="hint">${p.kind === 'cipher' ? 'Ежедневный шифр · проверь дату' : 'Код · не проверен'}</span><span class="hint">${ago(p.last_ts)}</span></div>
-      <b style="display:block;color:var(--accent);font-size:23px;overflow-wrap:anywhere">${esc(p.code)}</b>
-      <div class="hint" style="overflow-wrap:anywhere">${esc(p.service || 'Сервис не определён')} · каналов: ${p.chans}${p.match ? ' · '+esc(p.match) : ''}</div>
-      <p class="desc" style="margin:8px 0;overflow-wrap:anywhere;word-break:normal">${esc(p.context)}</p>
-      <div class="two"><button class="btn main" data-act="copycode" data-code="${esc(p.code)}">${ic('copy',16)} Копировать</button>
-      ${/^https:\/\/t\.me\/[A-Za-z0-9_]+\/[0-9]+$/.test(p.source || '') ? `<button class="btn" data-act="link" data-url="${esc(p.source)}">Пост ${ic('out',14)}</button>` : ''}</div></div>`).join('');
-  return `<section class="card2"><div class="c2h"><b>Радар</b><span>${R ? R.channels + ' каналов в базе' : ''}</span></div>
-    <div class="seg"><button class="${!promoTab ? 'on' : ''}" data-act="radartab" data-key="projects">Проекты${R ? ' · '+R.items.length : ''}</button><button class="${promoTab ? 'on' : ''}" data-act="radartab" data-key="promos">Промокоды${R ? ' · '+R.promos.length : ''}</button></div>
-    ${promoTab ? `<p class="muted" style="margin:0 0 10px">Свежие коды из постов за 14 дней. Проверяй условия и срок в исходном посте, работоспособность не подтверждена.</p>
-      <label class="f"><span>Найти код для приложения</span><input id="promo_query" maxlength="80" placeholder="Название или @бот" value="${esc(S.promoQuery)}" autocomplete="off"></label>
-      <button class="btn main block" data-act="promosearch">Искать по названию</button>
-      <button class="btn block" style="margin-top:6px" data-act="radarpromos">Все свежие промокоды</button>
-      ${S.promoSearch ? `<div class="hint" style="margin:8px 0">Поиск: ${esc(S.promoSearch.query)} · найдено кодов: ${promoRows.length} · проверено совпавших постов: ${S.promoSearch.checked}${S.promoSearch.public_attempted ? ' · попытка поиска в публичных постах' : ' · база каналов'} · страниц из веб-поиска: ${S.promoSearch.web_pages || 0}</div>` : ''}
-      ${R ? (promos || '<div class="muted" style="margin-top:10px">' + (S.promoSearch ? 'Свежих кодов для этого запроса не найдено. Попробуй @бот или точное название.' : 'Свежих кодов пока нет. Нажми «Все свежие промокоды».') + '</div>') : '<div class="muted">Загрузка…</div>'}`
-      : `<p class="muted" style="margin:0 0 10px">Новые проекты из каналов. Публикуются только после одобрения.</p>
-      <button class="btn main block" data-act="radarrun">Найти новые проекты</button>
-      ${R ? (items || '<div class="muted" style="margin-top:10px">Кандидатов в очереди нет.</div>') : '<div class="muted" style="margin-top:10px">Загрузка…</div>'}`}</section>`;
+  return `<section class="card2 admin-radar"><div class="c2h"><b>Радар проектов</b><span>Только для администратора</span></div>
+    <p class="muted" style="margin:0 0 10px">Новые проекты из каналов. Публикуются только после одобрения.</p>
+    <button class="btn main block" data-act="radarrun">Найти новые проекты</button>
+    ${R ? (items || '<div class="muted" style="margin-top:10px">Кандидатов в очереди нет.</div>') : '<div class="muted" style="margin-top:10px">Загрузка…</div>'}</section>`;
+}
+function promosBlock() {
+  const latestPromos=visiblePromoRows(S.promoList,7);
+  const promoRows=S.promoSearch?visiblePromoRows(S.promoSearch.promos,14):latestPromos;
+  const promos=promoRows.map(p=>promoCard(p,S.promoSearch?.query)).join('');
+  return `<section class="card2" id="promos"><div class="c2h"><b>Промокоды</b><span>${promoRows.length}</span></div>
+    <p class="muted" style="margin:0 0 10px">${S.promoSearch?'Результаты поиска за 14 дней.':'Последние 7 дней · новые сверху.'} Активация кодов не проверена.</p>
+    <label class="f"><span>Найти код для приложения</span><input id="promo_query" maxlength="80" placeholder="Название или @бот" value="${esc(S.promoQuery)}" autocomplete="off"></label>
+    <button class="btn main block" data-act="promosearch">Искать по названию</button>
+    <button class="btn block" style="margin-top:6px" data-act="radarpromos">Все свежие промокоды</button>
+    ${S.promoSearch ? `<div class="hint" style="margin:8px 0">Найдено кодов: ${promoRows.length}</div>` : ''}
+    ${S.promoList!==null||S.promoSearch ? (promos || '<div class="muted" style="margin-top:10px">' + (S.promoSearch ? 'Свежих кодов для этого запроса не найдено. Попробуй @бот или точное название.' : 'За последние 7 дней кодов нет. Можно обновить список или поискать по названию.') + '</div>') : '<div class="muted">Загрузка…</div>'}</section>`;
 }
 function profileView() {
   const P = S.profile;
@@ -931,6 +950,7 @@ function profileView() {
     <div class="two"><button class="btn main" data-act="share">${ic('send', 16)} Поделиться</button><button class="btn" data-act="copy">${ic('copy', 16)} Копировать</button></div></section>` : ''}
 
   <button class="btn block" data-act="welcome" style="margin:10px 0">О Radarapps · заставка</button>
+  ${promosBlock()}
   ${radarBlock()}
   ${P.my_projects.filter(p=>!['author','community'].includes(p.category)).length?`<h3 class="ctitle" style="margin-top:20px">Мои предложения</h3>${P.my_projects.filter(p=>!['author','community'].includes(p.category)).map(card).join('')}`:''}`;
 
@@ -965,7 +985,12 @@ async function loadTab(tab) {
   if (tab === 'fav') S.fav = (await api('/favorites')).items;
   if (tab === 'feed') S.feed = (await api('/feed')).items;
   if (tab === 'rating') S.board = await api('/leaderboard');
-  if (tab === 'profile') { S.profile = await api('/profile'); if (S.me && S.me.is_admin) { try { S.radar = await api('/radar'); } catch (e) {} } }
+  if (tab === 'profile') {
+    S.profile = await api('/profile');
+    const tasks=[api('/promos').then(r=>{S.promoList=r.promos;}).catch(e=>{S.promoList=[];toast(e.message);})];
+    if(S.me?.is_admin)tasks.push(api('/radar').then(r=>{S.radar=r;}).catch(()=>{}));
+    await Promise.all(tasks);
+  }
 }
 
 /* ───────── действия ───────── */
@@ -1027,7 +1052,14 @@ const actions = {
       toast(r.running ? 'Ещё ищу, загляни через пару минут' : r.added ? `Добавлено новых: ${r.added}` : 'Нового пока нет');
     } finally { if (S.tab === 'deals' && S.pid == null) render(); }
   },
-  async copycode(el) { try { await navigator.clipboard.writeText(el.dataset.code); toast('Код скопирован'); } catch (e) { toast(el.dataset.code); } },
+  async copycode(el) {
+    const code=el.dataset.code;
+    try { await navigator.clipboard.writeText(code); toast('Код скопирован'); return; } catch (_) {}
+    const field=document.createElement('textarea'); field.value=code; field.setAttribute('readonly',''); field.style.position='fixed';field.style.opacity='0';document.body.appendChild(field);
+    try {field.select();field.setSelectionRange(0,code.length);if(document.execCommand('copy')){toast('Код скопирован');return;}} catch (_) {}
+    finally {field.remove();}
+    toast('Выдели код и скопируй вручную');
+  },
   back: () => closeProject(),
   section(el) { S.section = el.dataset.key; S.cat = 'all'; S.q = ''; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
   home() { S.section = null; S.q = ''; S.cat = 'all'; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
@@ -1046,13 +1078,13 @@ const actions = {
     document.body.appendChild(box);
     const row = box.firstChild; row.scrollLeft = (+el.dataset.i) * row.clientWidth;
   },
-  radartab(el) { S.radarTab = el.dataset.key === 'promos' ? 'promos' : 'projects'; render(); },
+  async openpromos() {await actions.tab({dataset:{key:'profile'}});$('#promos')?.scrollIntoView({block:'start',behavior:'auto'});},
   async promosearch(el) {
     const q = ($('#promo_query') || {}).value?.trim() || '';
     if (q.length < 3) return toast('Введи название или @бот');
     S.promoQuery = q;
     el.disabled = true; el.textContent = 'Ищу коды…';
-    try { S.promoSearch = await api('/radar/promos/search', { method: 'POST', body: {query:q} }); }
+    try { S.promoSearch=S.me?.is_admin?await api('/radar/promos/search',{method:'POST',body:{query:q}}):await api('/promos?q='+encodeURIComponent(q)); }
     catch(e) { S.promoSearch = null; toast(e.message); }
     render();
   },
@@ -1060,8 +1092,8 @@ const actions = {
     S.promoSearch = null; S.promoQuery = '';
     el.disabled = true; el.textContent = 'Ищу коды…';
     try {
-      const r = await api('/radar/promos/refresh', { method: 'POST' });
-      S.radar = await api('/radar');
+      if(S.me?.is_admin)await api('/radar/promos/refresh',{method:'POST'});
+      const r=await api('/promos');S.promoList=r.promos;
       toast(r.promos.length ? `Найдено кодов: ${r.promos.length}` : 'Свежих кодов пока нет');
     } catch (e) { toast(e.message); }
     render();

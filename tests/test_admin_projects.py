@@ -1,6 +1,7 @@
 """Admin catalogue changes, separation and rollback. Isolated test SQLite only."""
 import os
 import tempfile
+import time
 import unittest
 from unittest.mock import AsyncMock, patch
 import httpx
@@ -35,6 +36,21 @@ class AdminProjects(unittest.IsolatedAsyncioTestCase):
         r=await self.c.request(method,path,json=body,headers={"X-Dev-User":str(uid)})
         self.assertEqual(r.status_code,status,r.text)
         return r.json()
+
+    async def test_public_promo_feed_without_sources_or_moderation(self):
+        now=int(time.time())
+        for code,service,age in [('NEW7','t.me/example_bot',0),('OLD7','t.me/example_bot',8*86400),('OTHER','t.me/unrelated_bot',100)]:
+            await db.run("INSERT INTO promo_codes(code,service,url,context,first_ts,last_ts,chans,src) VALUES(?,?,?,?,?,?,?,?)",
+                         (code,service,'https://t.me/example_bot?start=someone','Чужой пост',now-age,now-age,3,'https://t.me/foreign_channel/5'))
+        r=await self.q(20,'GET','/api/promos')
+        self.assertEqual([p['code'] for p in r['promos']],['NEW7','OTHER'])
+        self.assertTrue(all(set(p)=={'code','service','last_ts'} for p in r['promos']))
+        r=await self.q(20,'GET','/api/promos?q=@example_bot')
+        self.assertEqual([p['code'] for p in r['promos']],['NEW7','OLD7'])
+        self.assertNotIn('foreign_channel',str(r))
+        await self.q(20,'GET','/api/radar',status=403)
+        await self.q(20,'POST','/api/radar/run',status=403)
+        await self.q(10,'GET','/api/radar')
 
     async def test_archive_restore_preserves_id_ref_reviews(self):
         pid=self.pid; await self.q(20,"POST",f"/api/projects/{pid}/comments",{"text":"Тестовый отзыв"})
