@@ -45,10 +45,19 @@ const search=vm.runInContext('radarBlock()',ctx);
 assert(search.includes('CATNICE'));assert(!search.includes('CAT2026'));assert(search.includes('value="PONSCAT"'));
 assert(vm.runInContext("TABS.filter(([k])=>k!=='deals'||S.dealsEnabled).length",ctx)===4);
 
-const quick=vm.runInContext(`quickResultHtml({key:'t.me/demo_bot',status:'warning',warnings:['<script>x</script>'],facts:['Данные'],sources:[]},'t.me/demo_bot')`,ctx);
-assert(quick.includes('Есть тревожные признаки'));assert(quick.includes('rabbit-risk'));assert(quick.includes('rabbit-risk.webp'));assert(!quick.includes('<script>'));assert(quick.includes('не гарантия безопасности'));
-assert(vm.runInContext('radarRabbit("scan")',ctx).includes('cat-sweep'));
-console.log('Catalog first, four tabs, quick results and mascot states render.');
+assert(!source.includes('/check/quick'));
+assert(!source.includes('Быстрая проверка'));
+assert(source.includes("await api('/check',{method:'POST',body:{url}})"));
+assert(home.includes('<div class="cat-orbit"></div><div class="cat-sweep"></div>'));
+for (const state of ['idle','scan','done','unknown','risk','loading','empty']) {
+  const mascot=vm.runInContext('radarRabbit('+JSON.stringify(state)+')',ctx);
+  assert(mascot.includes('cat-orbit'));assert(mascot.includes('cat-sweep'));
+  assert(mascot.includes('rabbit-'+state+'.webp'));
+}
+const style=fs.readFileSync('webapp/style.css','utf8');
+for (const name of ['idle','scan','done','unknown','risk','loading','empty','welcome','blink'])
+  assert(style.includes('img[src="/rabbit-'+name+'.webp"]{clip-path:polygon('));
+console.log('Single full risk check and opaque front-layer mascot in every state.');
 
 assert(home.includes('mosaic-grid'));assert(home.includes('Подробнее о'));assert(home.includes('data-act="tilereviews"'));assert(home.includes('data-act="tilefav"'));assert(!home.includes('<>'));
 const entry=fs.readFileSync('webapp/index.html','utf8');
