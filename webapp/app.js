@@ -3,7 +3,7 @@ const tg = window.Telegram && window.Telegram.WebApp;
 const IN_TG = !!(tg && tg.initData);
 if (tg) {
   tg.ready(); tg.expand();
-  try { tg.setHeaderColor('#08090d'); tg.setBackgroundColor('#08090d'); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
+  try { tg.setHeaderColor('#101110'); tg.setBackgroundColor('#101110'); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
 }
 const params = new URLSearchParams(location.search);
 const DEV = params.get('dev');
@@ -15,7 +15,7 @@ const hap = () => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOcc
 const S = {
   tab: 'catalog', me: null, cats: [],
   section: null, cat: 'all', sort: 'new', q: '', flt: {},
-  items: null, fav: null, feed: null, board: null, boardTab: 'projects',
+  items: null, authorProjects: [], communityChats: [], fav: null, feed: null, board: null, boardTab: 'projects',
   deals: {}, dealSection: 'vibe', dealsEnabled: false, radarTab: 'projects', promoQuery: '', promoSearch: null,
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null, live: null, liveFilter: "all", watch: {},
@@ -210,24 +210,50 @@ function mosaicCard(p, index=0) {
   const warning = Boolean(p.flag || p.scam || p.unpaid || (p.risk && p.risk.level === 'high'));
   return `<article class="mosaic-card" style="--tile-color:${color(p.name)};--tile-i:${Math.min(index,9)}" data-act="open" data-id="${id}">
     <div class="mosaic-top">${projectArt(p)}
+      ${S.me?.is_admin?adminDots(id):''}
       <button class="mosaic-star ${p.my_fav?'on':''}" data-act="tilefav" data-id="${id}" aria-label="${p.my_fav?'Убрать из избранного':'В избранное'}" aria-pressed="${!!p.my_fav}">${ic(p.my_fav?'star':'staro',20)}</button>
     </div>
     <button class="mosaic-name" data-act="open" data-id="${id}">${esc(p.name)} ${vbadge(p,12)}</button>
     <div class="mosaic-cat">${esc(label)} ${dotHtml(p)}</div>
     <div class="mosaic-info"><div class="mosaic-pay ${warning?'warn':p.proofs?'confirmed':''}">${esc(warning?'Есть сигналы риска':p.proofs?'Скрины выплат · '+p.proofs:p.paid?'Отзывы о выплатах · '+p.paid:'Выплаты не подтверждены')}</div>
       ${p.min_out || p.invest==='none'?`<div class="mosaic-terms">${p.invest==='none'&&!['mixed','required','deposit'].includes(p.terms&&p.terms.investment)?'Без вложений · ':''}${p.min_out?'Мин. вывод: '+esc(p.min_out):'заявлено'}</div>`:''}</div>
-    <div class="mosaic-actions"><button data-act="tilecheck" data-id="${id}" aria-label="Проверить ${esc(p.name)}">${ic('shield',13)} Проверить</button><button data-act="tilereviews" data-id="${id}" aria-label="Обсуждение ${esc(p.name)}">${ic('chat',13)} Отзывы <small>${p.comments || 0}</small></button></div>
+    <div class="mosaic-actions"><button data-act="open" data-id="${id}" aria-label="Подробнее о ${esc(p.name)}">Подробнее ${ic('out',13)}</button><button data-act="tilereviews" data-id="${id}" aria-label="Обсуждение ${esc(p.name)}">${ic('chat',13)} Отзывы <small>${p.comments || 0}</small></button></div>
   </article>`;
 }
+function adminDots(id) {
+  return `<button class="admin-dots" data-act="adminmenu" data-id="${Number(id)}" aria-label="Управление проектом">⋯</button>`;
+}
+function adminBar() {
+  return `<div class="adminbar"><button class="btn main" data-act="addproject">${ic('plus',14)} Добавить проект</button><button class="btn" data-act="adminarchive">Архив</button></div>`;
+}
+function authorHtml() {
+  if (S.cat!=='all'||S.flt.none||S.section) return '';
+  const q=S.q.trim().toLowerCase();
+  const own=S.authorProjects.filter(p=>!q||[p.name,p.short_desc,p.url,p.tg_url].some(v=>String(v||'').toLowerCase().includes(q)));
+  if (!own.length) return '';
+  return `<section class="own-projects"><h3>Мои проекты</h3><p class="muted">От автора Radarapps · вне каталога заработка</p>${own.map(p=>`<article class="author-card">${projectArt(p,true)}<div><b>${esc(p.name)}</b><small>${esc(p.short_desc)}</small></div><button class="btn main" data-act="link" data-url="${esc(p.url)}">Открыть</button>${S.me?.is_admin?adminDots(p.id):''}</article>`).join('')}</section>`;
+}
+function communityHtml() {
+  if (S.cat!=='all'||S.flt.none||S.section) return '';
+  const q=S.q.trim().toLowerCase(), chats=S.communityChats.filter(p=>!q||[p.name,p.short_desc,p.url].some(v=>String(v||'').toLowerCase().includes(q)));
+  if (!chats.length && !S.me?.is_admin) return '';
+  return `<section class="own-projects communities"><div class="section-top"><h3>Полезные чаты</h3>${S.me?.is_admin?'<button class="btn" data-act="addchat">+ Добавить чат</button>':''}</div><p class="muted">Общайся, обменивайся опытом и находи единомышленников.</p>${chats.map(p=>`<article class="author-card community-card">${projectArt(p,true)}<div><b>${esc(p.name)}</b><small>${esc(p.short_desc)}</small></div><button class="btn main" data-act="link" data-url="${esc(p.url)}">Вступить</button>${S.me?.is_admin?adminDots(p.id):''}</article>`).join('')}${!chats.length?'<p class="muted">Добавь ссылки на свои чаты, чтобы они появились у пользователей.</p>':''}</section>`;
+}
+function catalogData(r) {
+  S.items=r.items||[];S.featured=r.featured||[];S.authorProjects=r.author_projects||[];S.communityChats=r.community_chats||[];
+}
+
 function homeView() {
   return `
-  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Радар проектов · отзывы</div></div><div class="brand-scout" aria-hidden="true"><img class="brandcat" src="/scout-cat.webp" alt="" width="760" height="950"><span></span></div></header>
+  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Радар проектов · отзывы</div></div><div class="brand-scout" aria-hidden="true"><img class="brandcat" src="/rabbit-idle.webp" alt="" width="280" height="302"></div></header>
+  ${S.me?.is_admin?adminBar():''}
   ${catalogFilters(false)}
   <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>
-  <button class="btn block addrow" data-act="addproject">${ic('plus',14)} ${S.me && S.me.is_admin ? 'Добавить проект' : 'Предложить проект'}</button>
-  <button class="btn block" data-act="qagain">Подобрать по интересам</button>
-  <div id="match">${matchHtml()}</div>
+  <div id="author-projects">${authorHtml()}</div>
+  <div id="community-chats">${communityHtml()}</div>
+  ${S.me?.is_admin?'':'<button class="btn block addrow" data-act="addproject">'+ic('plus',14)+' Предложить проект</button>'}
+
   <button class="liveentry" data-act="tab" data-key="live"><span class="radarmini"></span><span><b>ЖИВОЙ РАДАР</b><small>Сигналы сообщества</small></span><i>→</i></button>
   <button class="btn block sosbottom" data-act="sos">Попал на скам? Что делать →</button>`;
 }
@@ -265,12 +291,12 @@ function featHtml() {
       ${trustRing(p)}</article>`).join('')}</div>`;
 }
 function listHtml() {
-  if (!S.items) return '<div class="empty">Загрузка…</div>';
+  if (!S.items) return '<div class="empty rabbit-empty-box">'+radarRabbit('loading')+'<span>Загрузка…</span></div>';
   const list = filtered();
-  if (!list.length) return '<div class="empty">Ничего не найдено.<br>Добавь проект — он появится после модерации.</div>';
+  if (!list.length) return (S.q.trim() && (authorHtml()||communityHtml())) ? '<div class="found">В каталоге заработка нет результатов</div>' : '<div class="empty rabbit-empty-box">'+radarRabbit('empty')+'<span>Ничего не найдено.<br>Попробуй другой запрос.</span></div>';
   const arrival = S.revealMosaic;
   if (arrival) S.revealMosaic = false;
-  return `<div class="found"><span>Проекты</span><small>${list.length}</small></div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
+  return `<div class="found"><span>Проекты</span>${!S.q&&!S.section&&S.cat==='all'&&!S.flt.none&&S.authorProjects.length?'<button class="own-jump" data-act="ownjump">Мои проекты ↓</button>':''}${!S.q&&!S.section&&S.cat==='all'&&!S.flt.none&&(S.communityChats.length||S.me?.is_admin)?'<button class="own-jump" data-act="chatjump">Чаты ↓</button>':''}<small>${list.length}</small></div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
 }
 const DEAL_SECTIONS = [['vibe', '🤖 Вайбкодерам'], ['ua', '🇺🇦 Акции Украины']];
 function dealCard(d) {
@@ -391,6 +417,10 @@ function paintProject() {
   const p = S.project, el = $('#pp');
   if (!el) return;
   if (!p) { el.innerHTML = '<div class="empty">Загрузка…</div>'; return; }
+  if (['author','community'].includes(p.category)) {
+    el.innerHTML=`<section class="pf"><div class="pf-top"><span>От автора Radarapps</span></div><h2>${esc(p.name)}</h2><p>${esc(p.short_desc)}</p><p class="muted">Не относится к каталогу заработка.</p><button class="pill" data-act="link" data-url="${esc(p.url)}">Открыть ${ic('out',18)}</button></section>`;
+    return;
+  }
   const status = p.online === 1 ? '<i class="dot on"></i>Онлайн' : p.online === 0 ? '<i class="dot off"></i>Не отвечает' : '<i class="dot"></i>Ещё не проверялся';
   const lvl = { good: 'надёжный', mid: 'осторожно', bad: 'риск' }[p.level];
   const total = p.paid + p.unpaid + p.scam;
@@ -407,6 +437,7 @@ function paintProject() {
         <button class="pill sq ${p.my_fav ? 'on' : ''}" data-act="fav" aria-label="Избранное">${ic(p.my_fav ? 'star' : 'staro', 20)}</button>
       </div>
     </section>
+    ${S.me?.is_admin?'<button class="btn main block edit-info" data-act="adminedit" data-id="'+Number(p.id)+'">Обновить информацию</button>':''}
     ${passportHtml(p)}
     ${proofsHtml(p)}
     ${shotsHtml(p)}
@@ -515,19 +546,22 @@ function scanResultHtml(p, meta) {
       ${w.search_failed ? `<div class="hint" style="margin:4px 0;color:var(--mid)">Поисковик с сервера не ответил, отзывы проверить не удалось. Попробуй позже.</div>` : w.found != null ? `<div class="hint" style="margin:4px 0">Найдено страниц: ${w.found}, с упоминанием сайта: ${w.checked || 0}${w.tg_posts ? `. Постов в Telegram: ${w.tg_posts.found}${w.tg_posts.wd ? `, про выводы: ${w.tg_posts.wd}` : ''}${w.tg_posts.promo ? ` (реклама: ${w.tg_posts.promo})` : ''}` : ''}</div>` : w.checked != null ? `<div class="hint" style="margin:4px 0">Проверено страниц в сети: ${w.checked}</div>` : ''}
       ${(w.sources || []).map(x => `<button class="ownlink" data-act="link" data-url="${esc(x.url)}" style="display:block;text-align:left">${x.tone ? `<span class="extv ${TONE[x.tone][0]}" style="font-size:10px;padding:1px 6px;margin-right:6px">${TONE[x.tone][1]}</span>` : ''}${esc(x.title)} ${ic('out', 12)}</button>`).join('')}${tgList(w)}</div>` : `<div class="hint">Отзывы в сети найти не удалось: поисковик не ответил. Попробуй позже.</div>`;
   const when = meta && meta.cached ? 'Проверка свежая, показан недавний результат.' : 'Данные только что обновлены.';
-  return `<div class="scanres"><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
+  const state=r.level==='high'||r.level==='mid'?'risk':(r.level==='low' && ((p.proofs||0)>0 || w?.payout_status==='confirmed'))?'done':'unknown';
+  return `<div class="scanres"><div class="result-mascot">${radarRabbit(state)}</div><div class="rsc ${cls}"><span class="big">${r.level === 'unknown' ? '?' : r.score}</span><small>${r.level === 'unknown' ? '' : '/100 '}· риск ${RISK_LBL[r.level]}</small></div>
     <p><b>${esc(verdict)}</b></p><div class="box" style="margin:0 0 10px">${domainHtml(p)}</div>${tgBlock(p)}${rows ? `<ul class="rlist">${rows}</ul>` : ''}${termsWarningHtml(p)}${web}
     ${p.status_text && (p.site || (p.terms && p.terms.investment !== 'unknown')) ? siteHtml(p) : ''}${p.catalog_id ? `<button class="btn block" style="margin-top:10px" data-act="open" data-id="${p.catalog_id}">Открыть в каталоге: голоса и отзывы людей</button>` : ''}
     ${extChecks(p)}
     <div class="hint">${when} Это автоматическая оценка по открытым данным, а не гарантия. Вкладывай только то, что не жалко потерять.</div>
     <button class="btn block" style="margin-top:10px" data-act="closesheet">Понятно</button></div>`;
 }
-// Existing Radarapps mascot: decorative, no extra animation library.
-function radarCat(state='idle') {
-  return `<div class="cat-radar cat-${state}" aria-hidden="true"><span class="cat-orbit"></span><span class="cat-sweep"></span><img src="/scout-cat.webp" alt="" width="760" height="950"></div>`;
+// State artwork from the approved brandbook/expression sheet. No network model calls.
+const RABBIT_STATES = new Set(['idle','scan','done','unknown','risk','loading','empty']);
+function radarRabbit(state='idle') {
+  if (!RABBIT_STATES.has(state)) state='idle';
+  return `<div class="cat-radar rabbit-${state} ${state==='scan'?'cat-scan':''}" aria-hidden="true"><span class="cat-orbit"></span><span class="cat-sweep"></span><img src="/rabbit-${state}.webp" alt="" width="252" height="340"></div>`;
 }
 function checkSheet(prefill) {
-  showSheet(`<div class="cat-intro"><div><h3>Проверка на скам</h3><p class="muted">Кот-разведчик на связи.</p></div>${radarCat()}</div><p class="muted">Проверь ссылку на сайт или Telegram-бота: данные каталога, локальная база и доступность.</p>
+  showSheet(`<div class="cat-intro"><div><h3>Проверка на скам</h3><p class="muted">На слуху. Не на веру.</p></div>${radarRabbit()}</div><p class="muted">Проверь ссылку на сайт или Telegram-бота: данные каталога, локальная база и доступность.</p>
     <label class="f"><span>Ссылка</span><input id="chk_url" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="example.com или t.me/name_bot" value="${esc(prefill || '')}"></label>
     <button class="btn main block" data-act="runcheck">${ic('shield',18)} Быстрая проверка</button>
     <div class="hint">Отсутствие жалоб не означает, что проект безопасен. Полный анализ доступен после результата.</div>`);
@@ -535,7 +569,7 @@ function checkSheet(prefill) {
 }
 function quickResultHtml(r, original) {
   const verdict = {serious:'Серьёзные сигналы риска', warning:'Есть тревожные признаки', unknown:'Недостаточно данных для вывода'}[r.status];
-  return `<div class="cat-intro"><h3>${esc(r.key)}</h3>${radarCat(r.status === "unknown" ? "done" : "alert")}</div><div class="box"><b class="rsc ${r.status==='serious'?'bad':r.status==='warning'?'mid':''}">${esc(verdict)}</b>
+  return `<div class="cat-intro"><h3>${esc(r.key)}</h3>${radarRabbit(r.status === "unknown" ? "unknown" : "risk")}</div><div class="box"><b class="rsc ${r.status==='serious'?'bad':r.status==='warning'?'mid':''}">${esc(verdict)}</b>
     <ul class="rlist">${(r.warnings||[]).map(x=>`<li class="bad">! ${esc(x)}</li>`).join('')}${(r.facts||[]).map(x=>`<li class="info">i ${esc(x)}</li>`).join('')}</ul></div>
     ${(r.sources||[]).map(x=>`<button class="ownlink" data-act="link" data-url="${esc(x.url)}">${esc(x.title)}</button>`).join('')}
     ${r.catalog_id?`<button class="btn main block" data-act="open" data-id="${r.catalog_id}">Открыть карточку и отзывы</button>`:''}
@@ -545,7 +579,7 @@ function quickResultHtml(r, original) {
 /* ожидание: радар и подсказки, что обычно проверяется (это не настоящий ход проверки) */
 const SCAN_STEPS = ['Смотрю домен', 'Читаю сайт', 'Сверяю с базами фишинга', 'Ищу отзывы', 'Почти готово, ещё немного'];
 function scanWait(title) {
-  showSheet(`<h3>${title}</h3><div class="scanwait">${radarCat("scan")}<p class="muted" id="scanstep">${SCAN_STEPS[0]}…</p><div class="hint">Это может занять до двух минут, не закрывай окно.</div></div>`);
+  showSheet(`<h3>${title}</h3><div class="scanwait">${radarRabbit("scan")}<p class="muted" id="scanstep">${SCAN_STEPS[0]}…</p><div class="hint">Это может занять до двух минут, не закрывай окно.</div></div>`);
   let n = 0;
   const el = $('#scanstep'), t = setInterval(() => {
     if (!el.isConnected) return clearInterval(t);
@@ -565,7 +599,7 @@ function extChecks(p) {
 async function runCheck() {
   const url = ($('#chk_url')||{}).value;
   if (!url || url.trim().length<3) throw new Error('Вставь ссылку');
-  showSheet(`<h3>Быстрая проверка</h3><div class="scanwait">${radarCat("scan")}<p>Сверяю данные и доступность…</p></div>`);
+  showSheet(`<h3>Быстрая проверка</h3><div class="scanwait">${radarRabbit("scan")}<p>Сверяю данные и доступность…</p></div>`);
   const waitBox=$('.sheet-box');
   try {
     const r=await api('/check/quick',{method:'POST',body:{url:url.trim()}});
@@ -713,6 +747,7 @@ function commentHtml(c, isReply) {
 }
 function paintComments() {
   const el = $('#cm'); if (!el) return;
+  if(['author','community'].includes(S.project?.category)){el.innerHTML='';$('#composer').hidden=true;return;}
   const n = S.comments ? S.comments.length : (S.project ? S.project.comments : 0);
   let body;
   if (!S.comments) body = '<div class="empty">Загрузка…</div>';
@@ -733,7 +768,7 @@ function paintComposer() {
 async function openProject(id, reviews=false) {
   S.scroll = window.scrollY;
   S.pid = id; S.replyTo = null; S.comments = null; S.proofs = [];
-  S.project = (S.items || []).concat(S.fav || []).find(p => p.id === id) || null;
+  S.project = (S.items || []).concat(S.fav || [], S.authorProjects || [], S.communityChats || []).find(p => p.id === id) || null;
   render();
   window.scrollTo(0, 0);
   try {
@@ -758,25 +793,48 @@ function showSheet(inner) {
   sh.innerHTML = `<div class="sheet-bg" data-act="closesheet"></div><div class="sheet-box">${inner}</div>`;
   if (tg) tg.BackButton.show();
 }
-function openSheet() {
-  showSheet(`<h3>Добавить проект</h3>
-    <label class="f"><span>Название</span><input id="f_name" maxlength="40" placeholder="Например, Rollercoin"></label>
-    <label class="f"><span>Категория</span><select id="f_cat">${S.cats.map(c => `<option value="${c.key}">${esc(c.name)}</option>`).join('')}</select></label>
-    <label class="f"><span>Ссылка на проект</span><input id="f_url" inputmode="url" placeholder="https://…"></label>
-    <label class="f"><span>Telegram (необязательно)</span><input id="f_tg" placeholder="@username или t.me/…"></label>
-    <label class="f"><span>Коротко, в чём суть (до 120 символов)</span><input id="f_short" maxlength="120"></label>
-    <label class="f"><span>Подробнее: как зарабатывать, вывод, условия</span><textarea id="f_desc" maxlength="1500"></textarea></label>
-    <button class="btn main block" data-act="submit">Отправить на модерацию</button>`);
+function openSheet(p=null) {
+  const admin=Boolean(S.me?.is_admin), editing=Boolean(p?.id && admin);
+  const cats=S.cats.slice();
+  if(admin)cats.push({key:'author',name:'Мои проекты (не заработок)'},{key:'community',name:'Полезные чаты'});
+  showSheet(`<h3>${editing?'Редактировать проект':'Добавить проект'}</h3>
+    <label class="f"><span>Название</span><input id="f_name" maxlength="40" placeholder="Например, Rollercoin" value="${esc(p?.name||'')}"></label>
+    <label class="f"><span>Категория</span><select id="f_cat">${cats.map(c=>`<option value="${esc(c.key)}"${p?.category===c.key?' selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label class="f"><span>Ссылка на проект</span><input id="f_url" inputmode="url" placeholder="https://…" value="${esc(p?.url||'')}"></label>
+    <label class="f"><span>Telegram (необязательно)</span><input id="f_tg" placeholder="@username или t.me/…" value="${esc(p?.tg_url||'')}"></label>
+    <label class="f"><span>Коротко, в чём суть</span><input id="f_short" maxlength="120" value="${esc(p?.short_desc||'')}"></label>
+    <label class="f"><span>Подробнее</span><textarea id="f_desc" maxlength="1500">${esc(p?.description||'')}</textarea></label>
+    <button class="btn main block" data-act="submit" data-id="${editing?Number(p.id):''}">${editing?'Сохранить':admin?'Добавить':'Отправить на модерацию'}</button>`);
+}
+function guardAdmin(){if(!S.me?.is_admin)throw new Error('Только для админа');}
+function adminFind(id){return [...(S.items||[]),...S.authorProjects,...S.communityChats,...(S.archived||[])].find(p=>Number(p.id)===Number(id));}
+function adminMenu(id){
+  guardAdmin();
+  const p=adminFind(id);if(!p)throw new Error('Проект не найден');
+  showSheet(`<h3>${esc(p.name)}</h3><button class="btn block" data-act="adminedit" data-id="${id}">Обновить информацию</button>
+    <button class="btn block" data-act="adminhide" data-id="${id}">Скрыть из каталога</button>
+    ${!['author','community'].includes(p.category)?`<button class="btn block" data-act="adminmove" data-id="${id}">В мои проекты</button>`:''}
+    <button class="btn block" data-act="closesheet">Отмена</button>`);
+}
+async function adminArchive(){
+  guardAdmin(); S.archived=(await api('/admin/projects/archived')).items;
+  showSheet(`<h3>Архив проектов</h3><p class="muted">Отзывы и ссылки сохранены.</p>${S.archived.map(p=>`<div class="archive-card"><b>${esc(p.name)}</b><div class="two"><button class="btn" data-act="adminedit" data-id="${p.id}">Изменить</button><button class="btn main" data-act="adminrestore" data-id="${p.id}">Восстановить</button></div></div>`).join('')||'<div class="empty">Архив пуст.</div>'}`);
+}
+async function adminState(id,action){
+  guardAdmin(); await api('/admin/projects/'+id+'/status',{method:'POST',body:{action}});
+  closeSheet(); await loadTab('catalog'); S.fav=null; render(); toast(action==='archive'?'Проект скрыт. Можно восстановить из архива.':'Проект восстановлен');
 }
 function closeSheet() { const sh = $('#sheet'); sh.hidden = true; sh.innerHTML = ''; syncBack(); }
-async function submitProject() {
+async function submitProject(el) {
   const v = id => $(id).value.trim();
   const body = { name: v('#f_name'), category: $('#f_cat').value, url: v('#f_url'), tg_url: v('#f_tg'), short_desc: v('#f_short'), description: v('#f_desc') };
   if (body.name.length < 2 || !body.url || body.short_desc.length < 5) return toast('Заполни название, ссылку и описание');
+  const id=Number(el?.dataset.id||0);
+  if(id){guardAdmin();await api('/admin/projects/'+id,{method:'PATCH',body});closeSheet();await loadTab('catalog');S.fav=null;if(S.pid===id){S.project=await api('/projects/'+id);syncItem(S.project);}render();toast('Изменения сохранены');return;}
   const r = await api('/projects', { method: 'POST', body });
   closeSheet();
   toast(r.status === 'approved' ? 'Проект добавлен' : 'Отправлено на модерацию');
-  if (r.status === 'approved') { S.items = (await api('/projects')).items; render(); }
+  if (r.status === 'approved') { await loadTab('catalog'); render(); }
 }
 
 /* ───────── пруфы, владелец, кабинет, оплата ───────── */
@@ -869,35 +927,26 @@ function radarBlock() {
 function profileView() {
   const P = S.profile;
   if (!P) return '<div class="title">Профиль</div><div class="empty">Загрузка…</div>';
-  const pct = P.next ? Math.round((P.xp - P.base) / (P.next - P.base) * 100) : 100;
-  const nextTitle = (P.levels.find(l => l.xp === P.next) || {}).title;
   const link = S.me_bot ? `https://t.me/${S.me_bot}?start=r_${S.me.id}` : '';
   const name = nameOf(S.me);
   return `<div class="title">Профиль</div>
   <section class="me">
     <div class="av big" style="--c:${color(name)}">${esc(name.charAt(0).toUpperCase())}</div>
-    <div class="mi"><b>${esc(name)}</b>${P.pro ? '<i class="adm pro">PRO</i>' : ''}<div class="lvname">${esc(P.title)} · ур. ${P.level}</div></div>
+    <div class="mi"><b>${esc(name)}</b>${P.pro ? '<i class="adm pro">PRO</i>' : ''}</div>
   </section>
-  <div class="xpbar"><i style="width:${pct}%"></i></div>
-  <div class="xptxt">${P.xp} XP${P.next ? ` · до «${esc(nextTitle)}» ${P.next - P.xp}` : ' · максимальный уровень'}</div>
+
   <div class="pstats"><div><b>${P.votes}</b><small>голосов</small></div><div><b>${P.verdicts}</b><small>отзывов</small></div>
     <div><b>${P.comments}</b><small>комментов</small></div><div><b>${P.proofs}</b><small>пруфов</small></div></div>
-  ${P.badges.length ? `<div class="bdgs">${P.badges.map(b => `<span class="bdg">${esc(b.name)}</span>`).join('')}</div>` : '<div class="muted" style="margin:10px 2px">Бейджи появятся за отзывы, пруфы и комментарии.</div>'}
-  <section class="card2 ${P.pro ? 'on' : ''}"><div class="c2h">${ic('bolt', 20)}<b>PRO</b>${P.pro ? `<span>до ${dateStr(P.pro_until)}</span>` : ''}</div>
-    <ul><li>Алерт, когда в каталоге появляется новый проект</li><li>Алерт, если упал проект, за который ты голосовал</li><li>Добавляй проекты в 3 раза чаще</li><li>Значок PRO в комментариях</li></ul>
-    <button class="btn main block" data-act="buy" data-kind="pro">${P.pro ? 'Продлить на 30 дней' : 'Подключить на 30 дней'} · ${money(P.prices.pro)}</button></section>
+  ${P.pro?`<p class="muted">PRO активен до ${dateStr(P.pro_until)}. Все оплаченные возможности сохранены.</p>`:''}
   ${link ? `<section class="card2"><div class="c2h">${ic('users', 20)}<b>Пригласи друзей</b><span>${P.refs} приглашено</span></div>
-    <p class="muted" style="margin:0 0 10px">+${P.xp_rules.ref} XP за каждого, кто зайдёт по твоей ссылке.</p>
+    <p class="muted" style="margin:0 0 10px">Поделись каталогом с друзьями.</p>
     <div class="reflink">${esc(link)}</div>
     <div class="two"><button class="btn main" data-act="share">${ic('send', 16)} Поделиться</button><button class="btn" data-act="copy">${ic('copy', 16)} Копировать</button></div></section>` : ''}
-  <div class="two"><button class="btn" data-act="tab" data-key="feed">Лента</button><button class="btn" data-act="tab" data-key="rating">Рейтинг</button></div>
+
   <button class="btn block" data-act="welcome" style="margin:10px 0">О Radarapps · заставка</button>
   ${radarBlock()}
-  ${P.my_projects.length ? `<h3 class="ctitle" style="margin-top:20px">Мои проекты</h3>${P.my_projects.map(card).join('')}` : ''}
-  <section class="card2"><div class="c2h"><b>Как получать XP</b></div>
-    <ul><li>Голос за проект: +${P.xp_rules.vote}</li><li>Отзыв «платит / не платит / скам»: +${P.xp_rules.verdict}</li><li>Комментарий: +${P.xp_rules.comment} (до 5 в сутки)</li>
-      <li>Лайк на твой комментарий: +${P.xp_rules.like}</li><li>Принятый пруф выплаты: +${P.xp_rules.proof}</li><li>Друг по твоей ссылке: +${P.xp_rules.ref}</li></ul>
-    <div class="muted" style="font-size:12.5px">Уровни: ${P.levels.map(l => `${esc(l.title)} ${l.xp}`).join(' · ')}</div></section>`;
+  ${P.my_projects.filter(p=>!['author','community'].includes(p.category)).length?`<h3 class="ctitle" style="margin-top:20px">Мои предложения</h3>${P.my_projects.filter(p=>!['author','community'].includes(p.category)).map(card).join('')}`:''}`;
+
 }
 
 /* ───────── роутинг и рендер ───────── */
@@ -923,7 +972,7 @@ function render() {
   syncBack();
 }
 async function loadTab(tab) {
-  if (tab === 'catalog') { const r = await api('/projects'); S.items = r.items; S.featured = r.featured || []; }
+  if (tab === 'catalog') { const r = await api('/projects'); catalogData(r); }
   if (tab === 'live') S.live = await api('/live-radar');
   if (tab === 'deals') S.deals[S.dealSection] = (await api('/deals?section=' + S.dealSection)).items;
   if (tab === 'fav') S.fav = (await api('/favorites')).items;
@@ -1001,6 +1050,9 @@ const actions = {
   flt(el) { if(el.dataset.key!=='none')return; S.flt.none=!S.flt.none;hap();render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },
   addproject: () => openSheet(),
+  ownjump: () => $('#author-projects')?.scrollIntoView({block:'start',behavior:'auto'}),
+  chatjump: () => $('#community-chats')?.scrollIntoView({block:'start',behavior:'auto'}),
+  addchat: () => {guardAdmin();openSheet({category:'community'});},
   shot(el) {
     const sh = (S.project && S.project.shots) || [];
     const box = document.createElement('div'); box.className = 'lightbox';
@@ -1048,7 +1100,14 @@ const actions = {
   async qskip() { await api('/quiz', { method: 'POST', body: { skip: true } }).catch(() => {}); S.quiz = null; render(); },
   qagain() { S.quiz = { step: 0, a: {} }; render(); window.scrollTo(0, 0); },
   closesheet: () => closeSheet(),
-  submit: () => submitProject(),
+  submit: el => submitProject(el),
+  adminmenu: el => adminMenu(Number(el.dataset.id)),
+  async adminedit(el){guardAdmin();const p=await api('/projects/'+Number(el.dataset.id));openSheet(p);},
+  async adminmove(el){guardAdmin();const p=await api('/projects/'+Number(el.dataset.id));openSheet({...p,category:'author'});},
+  adminarchive: () => adminArchive(),
+  adminhide(el){guardAdmin();const id=Number(el.dataset.id),p=adminFind(id);if(!p)return;showSheet(`<h3>Скрыть ${esc(p.name)}?</h3><p>Отзывы и данные сохранятся. Ты сможешь восстановить проект из архива.</p><button class="btn main block" data-act="adminconfirmhide" data-id="${id}">Скрыть проект</button><button class="btn block" data-act="closesheet">Отмена</button>`);},
+  adminconfirmhide: el => adminState(Number(el.dataset.id),'archive'),
+  adminrestore: el => adminState(Number(el.dataset.id),'restore'),
   link(el) {
     if (el.dataset.hit && S.pid) { // сначала короткое напоминание о безопасности, потом переход
       return showSheet(`<h3>Перед переходом</h3><ul class="tips">${safetyTips(S.project).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
@@ -1167,7 +1226,7 @@ document.addEventListener('change', async ev => {
 });
 document.addEventListener('input', ev => {
   if (ev.target.id && ev.target.id.startsWith('c_')) calcPaint();
-  if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); const f = $('#feat'); if (f) f.innerHTML = featHtml(); }
+  if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); const f = $('#feat'); if (f) f.innerHTML = featHtml(); const a=$('#author-projects');if(a)a.innerHTML=authorHtml();const c=$('#community-chats');if(c)c.innerHTML=communityHtml(); }
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.id === 'home_check') { ev.preventDefault(); actions.homecheck(); }
@@ -1181,7 +1240,7 @@ function startEntry(force=false) {
   if (!scene || !scene.hidden) return;
   const ref=(tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param)||'';
   if(!force && (params.get('p') || /^p_\d+$/.test(ref))) return;
-  const key='radar-welcome-v2-'+((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id)||'local');
+  const key='radar-welcome-v3-'+((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id)||'local');
   try { if(!force && window.localStorage.getItem(key)) return; } catch (_) {}
   scene.classList.remove('entry-leaving');scene.classList.remove('entry-to-radar');scene.hidden=false;
   document.body.classList.add('entry-open');
@@ -1222,7 +1281,7 @@ const me0Quiz = () => !S.quiz;
     return;
   }
   render();
-  try { const r = await api('/projects'); S.items = r.items; S.featured = r.featured || []; } catch (e) { toast(e.message); }
+  try { const r = await api('/projects'); catalogData(r); } catch (e) { toast(e.message); }
   if (me0Quiz()) { try { S.match = (await api('/match')).items; } catch (e) {} }
   if (S.pid == null && !S.quiz) render();
   const sp0 = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || params.get('ref') || '';
