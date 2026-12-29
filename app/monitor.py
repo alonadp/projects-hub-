@@ -92,7 +92,7 @@ async def loop(notify) -> None:
 
     while True:
         try:
-            projects = await db.q("SELECT * FROM projects WHERE status='approved'")
+            projects = await db.q("SELECT * FROM projects WHERE status='approved' AND category NOT IN ('author','community')")
             async with httpx.AsyncClient() as client:
                 await asyncio.gather(*(guarded(client, p) for p in projects))
             await db.run("DELETE FROM checks WHERE ts < ?", (int(time.time()) - 30 * 86400,))

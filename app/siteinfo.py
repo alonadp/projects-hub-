@@ -202,7 +202,7 @@ async def analyze(pid: int, force: bool = False) -> str:
 
 
 async def refresh(limit: int = 8) -> int:
-    rows = await db.q("SELECT id FROM projects WHERE status='approved' AND site_ts<? ORDER BY site_ts LIMIT ?",
+    rows = await db.q("SELECT id FROM projects WHERE status='approved' AND category NOT IN ('author','community') AND site_ts<? ORDER BY site_ts LIMIT ?",
                       (int(time.time()) - TTL, limit))
     n = 0
     for r in rows:

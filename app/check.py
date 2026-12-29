@@ -182,7 +182,7 @@ async def run(raw: str, user_id: int, is_admin: bool = False, pro: bool = False)
         res["cached"] = False
     res["status_text"] = STATUS[res["status"]]
     # если проект уже есть в каталоге, подскажем его
-    for p in await db.q("SELECT id, url FROM projects WHERE status='approved'"):
+    for p in await db.q("SELECT id, url FROM projects WHERE status='approved' AND category NOT IN ('author','community')"):
         from . import ingest
         if ingest.url_key(p["url"]) == ingest.url_key(url) or (not key.startswith("t.me/") and risk.registrable(urlsplit(p["url"]).netloc.lower().split(":")[0]) == key):
             res["catalog_id"] = p["id"]
@@ -215,7 +215,7 @@ async def run_quick(raw: str, user_id: int, is_admin: bool = False, pro: bool = 
         slot = await db.run("INSERT INTO check_log(user_id,key,ts) VALUES(?,?,?)", (user_id,key,now))
     try:
         target = ingest.dup_key(clean)
-        pid = next((r["id"] for r in await db.q("SELECT id,url FROM projects WHERE status='approved'")
+        pid = next((r["id"] for r in await db.q("SELECT id,url FROM projects WHERE status='approved' AND category NOT IN ('author','community')")
                     if ingest.dup_key(r["url"]) == target), None)
         p = await services.get_project(pid, user_id) if pid else None
         needles = [key]

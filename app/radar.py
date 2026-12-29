@@ -133,7 +133,7 @@ async def run(limit: int | None = None) -> dict:
     from .bot import notify_admins_ingested
     limit = config.RADAR_PER_RUN if limit is None else limit
     cands = await collect()
-    known = {ingest.url_key(p["url"]) for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending')")}
+    known = {ingest.url_key(p["url"]) for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending','archived')")}
     seen = {r["key"] for r in await db.q("SELECT key FROM radar_seen")}
     fresh = [(k, c) for k, c in cands.items()
              if k not in known and k not in seen and (len(c["chans"]) >= config.RADAR_MIN_CHANS or c["subs"] >= 20000)]

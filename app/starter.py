@@ -28,7 +28,7 @@ PROJECTS = [
 
 async def run(admin_id: int) -> list[int]:
     """Добавляет на модерацию то, чего ещё нет. → id добавленных."""
-    have = {ingest.dup_key(p["url"]) for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending')")}
+    have = {ingest.dup_key(p["url"]) for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending','archived')")}
     now, new = int(time.time()), []
     for name, cat, url, short, invest, geo, checked in PROJECTS:
         # свою реф-ссылку запоминаем, иначе /cleanrefs счёл бы её чужой

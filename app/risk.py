@@ -328,7 +328,7 @@ async def intel_project(pid: int, client: httpx.AsyncClient | None = None) -> No
 async def refresh_intel(limit: int = 60) -> int:
     """Раз в сутки обновляет возраст домена и SSL у проектов, у которых данные старше 7 дней."""
     now = int(time.time())
-    rows = await db.q("SELECT id FROM projects WHERE status='approved' AND intel_ts<? ORDER BY intel_ts LIMIT ?",
+    rows = await db.q("SELECT id FROM projects WHERE status='approved' AND category NOT IN ('author','community') AND intel_ts<? ORDER BY intel_ts LIMIT ?",
                       (now - 7 * DAY, limit))
     async with httpx.AsyncClient() as client:
         for p in rows:

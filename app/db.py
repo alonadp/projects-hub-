@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS projects(
   description TEXT NOT NULL DEFAULT '',
   url TEXT NOT NULL,
   tg_url TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'pending',      -- pending | approved | rejected
+  status TEXT NOT NULL DEFAULT 'pending',      -- pending | approved | rejected | archived
   submitted_by INTEGER,
   created_at INTEGER NOT NULL,
   online INTEGER,                              -- NULL = ещё не проверен, 1 / 0
@@ -191,6 +191,17 @@ async def init() -> None:
         for name, decl in cols:
             if name not in have:
                 await _db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+    # Owner's non-earning prediction bot must not appear in the earning catalogue.
+    # Exact canonical identity only. Preserve the ID, referral URL, reviews and status.
+    from .identity import telegram_target
+    for p in await q("SELECT id,url,tg_url,category FROM projects WHERE category!='author'"):
+        try:
+            targets = {telegram_target(p["url"]), telegram_target(p["tg_url"])}
+        except ValueError:
+            continue
+        if "t.me/negadaibot" in targets:
+            await _db.execute("UPDATE projects SET category='author',name=?,short_desc=? WHERE id=?",
+                              ("Не гадай", "Бот с предсказаниями", p["id"]))
     await _db.commit()
 
 

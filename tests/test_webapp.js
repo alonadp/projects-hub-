@@ -46,18 +46,18 @@ assert(search.includes('CATNICE'));assert(!search.includes('CAT2026'));assert(se
 assert(vm.runInContext("TABS.filter(([k])=>k!=='deals'||S.dealsEnabled).length",ctx)===4);
 
 const quick=vm.runInContext(`quickResultHtml({key:'t.me/demo_bot',status:'warning',warnings:['<script>x</script>'],facts:['Данные'],sources:[]},'t.me/demo_bot')`,ctx);
-assert(quick.includes('Есть тревожные признаки'));assert(quick.includes('cat-alert'));assert(quick.includes('scout-cat.webp'));assert(!quick.includes('<script>'));assert(quick.includes('не гарантия безопасности'));
-assert(vm.runInContext('radarCat("scan")',ctx).includes('cat-sweep'));
+assert(quick.includes('Есть тревожные признаки'));assert(quick.includes('rabbit-risk'));assert(quick.includes('rabbit-risk.webp'));assert(!quick.includes('<script>'));assert(quick.includes('не гарантия безопасности'));
+assert(vm.runInContext('radarRabbit("scan")',ctx).includes('cat-sweep'));
 console.log('Catalog first, four tabs, quick results and mascot states render.');
 
-assert(home.includes('mosaic-grid'));assert(home.includes('data-act="tilecheck"'));assert(home.includes('data-act="tilereviews"'));assert(home.includes('data-act="tilefav"'));assert(!home.includes('<>'));
+assert(home.includes('mosaic-grid'));assert(home.includes('Подробнее о'));assert(home.includes('data-act="tilereviews"'));assert(home.includes('data-act="tilefav"'));assert(!home.includes('<>'));
 const entry=fs.readFileSync('webapp/index.html','utf8');
-assert(entry.includes('Не копайся'));assert(entry.includes('Отзывы и обсуждения'));assert(entry.includes('Начать'));assert(entry.includes('scout-cat.webp'));
+assert(entry.includes('Не копайся'));assert(entry.includes('Отзывы и обсуждения'));assert(entry.includes('Начать'));assert(entry.includes('rabbit-welcome.webp'));
 console.log('Mosaic cards provide check, discussions and favorites; intro has community copy and start CTA.');
 
 // The onboarding must never block the catalog after an explicit start or a deep link.
 function entryHarness({saved=false,reduced=false,query='',force=false}={}) {
-  const timers=[],events={},storage=new Map(saved?[['radar-welcome-v2-local','1']]:[]);
+  const timers=[],events={},storage=new Map(saved?[['radar-welcome-v3-local','1']]:[]);
   const classList={add(){},remove(){}};
   const scene={hidden:true,style:{setProperty(){}},classList,querySelector:()=>null};
   const start={disabled:false,addEventListener(k,f){events.start=f;},removeEventListener(){}};
@@ -69,7 +69,7 @@ function entryHarness({saved=false,reduced=false,query='',force=false}={}) {
   vm.runInContext(source+'\nstartEntry('+force+')',cx);return {scene,view,tabs,composer,start,timers,events,storage};
 }
 let welcome=entryHarness();assert.equal(welcome.scene.hidden,false);assert.equal(welcome.view.inert,true);assert.equal(welcome.timers.length,0);
-welcome.events.start();assert.equal(welcome.storage.get('radar-welcome-v2-local'),'1');assert.equal(welcome.timers[0].ms,320);welcome.timers[0].fn();
+welcome.events.start();assert.equal(welcome.storage.get('radar-welcome-v3-local'),'1');assert.equal(welcome.timers[0].ms,320);welcome.timers[0].fn();
 assert(welcome.scene.hidden);assert.equal(welcome.view.inert,false);
 assert(entryHarness({saved:true}).scene.hidden);assert(entryHarness({query:'?p=123'}).scene.hidden);assert(!entryHarness({saved:true,force:true}).scene.hidden);
 let noMotion=entryHarness({reduced:true});assert(!noMotion.scene.hidden);noMotion.events.start();assert(noMotion.scene.hidden);
@@ -78,7 +78,7 @@ console.log('Welcome: explicit Start, persistence, deep link bypass, replay and 
 const compact=vm.runInContext('catalogFilters(false)',ctx);
 assert(compact.includes('Все категории'));assert(compact.includes('Без вложений'));assert(compact.includes('Новые'));
 for(const removed of ['Есть пруфы','Есть отзывы о выплатах','Быстрый вывод','Доступно в Украине','По доверию']) assert(!compact.includes(removed));
-assert(entry.includes('scout-blink.webp'));assert(fs.existsSync('webapp/scout-blink.webp'));
+assert(entry.includes('rabbit-blink.webp'));assert(fs.existsSync('webapp/rabbit-blink.webp'));
 console.log('Compact filters and real blink asset present.');
 
 
@@ -97,3 +97,23 @@ for(const id of [1,2,3]) {
 assert(more.includes('🏦'));
 assert(more.includes('🕹️'));
 console.log('All actual projects form the actionable gallery; public artwork and category fallback render.');
+vm.runInContext(`S.authorProjects=[{id:99,name:'Не гадай',category:'author',short_desc:'Бот с предсказаниями',url:'https://t.me/negadaibot'}];S.me.is_admin=true`,ctx);
+const adminHome=vm.runInContext('homeView()',ctx);
+assert(adminHome.includes('adminmenu'));assert(adminHome.includes('Добавить проект'));assert(adminHome.includes('Архив'));
+assert(adminHome.includes('Мои проекты'));assert(adminHome.includes('От автора Radarapps'));assert(adminHome.includes('Не гадай'));
+assert(!vm.runInContext('listHtml()',ctx).includes('Не гадай'));
+assert(!vm.runInContext('authorHtml()',ctx).includes('Выплаты'));
+vm.runInContext('S.me.is_admin=false',ctx);
+const publicHome=vm.runInContext('homeView()',ctx);
+assert(!publicHome.includes('adminmenu'));assert(!publicHome.includes('adminarchive'));assert(publicHome.includes('Не гадай'));
+for (const state of ['scan','done','unknown','risk','loading','empty','idle']) {
+  assert(fs.existsSync('webapp/rabbit-'+state+'.webp'));assert(vm.runInContext('radarRabbit("'+state+'")',ctx).includes('/rabbit-'+state+'.webp'));
+}
+assert(new Set(['scan','done','unknown','risk','loading','empty'].map(s=>fs.readFileSync('webapp/rabbit-'+s+'.webp').toString('base64'))).size===6);
+console.log('Author area is separated and admin controls are hidden for regular users; distinct mascot images exist.');
+vm.runInContext(`S.communityChats=[{id:101,name:'Игровой чат',category:'community',short_desc:'Обсуждение игр',url:'https://t.me/example_chat'}];S.me.is_admin=true`,ctx);
+const withChats=vm.runInContext('homeView()',ctx);
+assert(withChats.includes('Полезные чаты'));assert(withChats.includes('Игровой чат'));assert(withChats.includes('Вступить'));assert(withChats.includes('data-act="addchat"'));assert(!withChats.includes('Подобрать по интересам'));
+assert(!vm.runInContext('listHtml()',ctx).includes('Игровой чат'));
+vm.runInContext('S.me.is_admin=false',ctx);assert(!vm.runInContext('homeView()',ctx).includes('data-act="addchat"'));
+console.log('Public chat section is separate, admin adds chats, earnings list stays focused.');
