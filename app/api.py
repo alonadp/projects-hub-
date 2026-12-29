@@ -260,50 +260,46 @@ async def project(pid: int, user=Depends(current_user)):
 
 @router.post("/projects")
 async def submit(body: SubmitIn, user=Depends(current_user)):
-    if body.category not in config.CATEGORY_KEYS and not (body.category in ("author","community") and user["is_admin"]):
+    _admin(user)
+    if body.category not in config.CATEGORY_KEYS and body.category not in ("author", "community"):
         raise HTTPException(400, "Неизвестная категория")
     url = _project_url(body.url)
     tg = _project_url(body.tg_url, optional=True)
-    if body.category == "community" and urlsplit(url).hostname not in ("t.me","telegram.me"):
+    if body.category == "community" and urlsplit(url).hostname not in ("t.me", "telegram.me"):
         raise HTTPException(400, "Нужна ссылка на Telegram-чат")
     if "t.me/negadaibot" in {identity.telegram_target(url),identity.telegram_target(tg)} and body.category != "author":
         raise HTTPException(400, "«Не гадай» относится к авторским проектам")
     if len(body.name.strip())<2 or len(body.short_desc.strip())<5:
         raise HTTPException(400, "Заполни название и описание")
     try:
-        keys = {ingest.dup_key(url)}
-        if not user["is_admin"]:  # чужие реф-коды не сохраняем: подставляем реф-ссылку каталога или убираем параметр
-            url = (await ingest.apply_ref(url))[0]
-            tg = (await ingest.apply_ref(tg))[0] if tg else ""
-            keys.add(ingest.dup_key(url))
+        key=ingest.dup_key(url)
     except ValueError:
         raise HTTPException(400, "Некорректная ссылка")
-    for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending','archived')"):
-        if ingest.dup_key(p["url"]) in keys:
-            raise HTTPException(409, "Такой проект уже есть в каталоге или на модерации")
-    if not user["is_admin"]:
-        since = int(time.time()) - 86400
-        row = await db.q1("SELECT COUNT(*) n FROM projects WHERE submitted_by=? AND created_at>?", (user["id"], since))
-        pro = await db.q1("SELECT pro_until FROM users WHERE id=?", (user["id"],))
-        limit = config.MAX_SUBMITS_PER_DAY * (3 if pro["pro_until"] > time.time() else 1)
-        if row["n"] >= limit:
-            raise HTTPException(429, f"Не больше {limit} проектов в сутки")
-    pid = await db.run(
-        """INSERT INTO projects(name, category, short_desc, description, url, tg_url, status, submitted_by, created_at)
-           VALUES(?,?,?,?,?,?, 'pending', ?, ?)""",
-        (body.name.strip(), body.category, body.short_desc.strip(), body.description.strip(), url, tg,
-         user["id"], int(time.time())),
-    )
-    if user["is_admin"]:
-        if body.category not in ("author","community"):
-            await ingest.save_project_ref(url)
-        if body.category in ("author","community"):
-            await db.run("UPDATE projects SET status='approved' WHERE id=?", (pid,))
-        else:
-            await approve_project(pid)
-        return {"id": pid, "status": "approved"}
-    asyncio.create_task(notify_admins_new_project(pid))
-    return {"id": pid, "status": "pending"}
+    matches=[p for p in await db.q("SELECT id,url,status FROM projects WHERE status IN ('approved','pending','archived')") if ingest.dup_key(p["url"])==key]
+    if any(p["status"]=="archived" for p in matches):
+        raise HTTPException(409, "Проект в архиве — восстанови его")
+    if any(p["status"]=="approved" for p in matches):
+        raise HTTPException(409, "Проект уже есть — открой карточку и обнови информацию")
+    if len(matches)>1:
+        raise HTTPException(409, "Найдены дубли в старой очереди")
+    fields=(body.name.strip(),body.category,body.short_desc.strip(),body.description.strip(),url,tg,user["id"])
+    if matches:
+        # Explicit owner submission of the same project replaces the unapproved candidate,
+        # preserving its ID, existing evidence and reviews. Never publish other pending rows.
+        pid=matches[0]["id"]
+        changed=await db.run_rc("""UPDATE projects SET name=?,category=?,short_desc=?,description=?,url=?,tg_url=?,submitted_by=?,ref_orig=''
+                         WHERE id=? AND status='pending'""", (*fields,pid))
+        if not changed:
+            raise HTTPException(409, "Карточка изменилась; попробуй ещё раз")
+    else:
+        pid=await db.run("""INSERT INTO projects(name,category,short_desc,description,url,tg_url,submitted_by,status,created_at)
+                           VALUES(?,?,?,?,?,?,?,'pending',?)""",(*fields,int(time.time())))
+    if body.category not in ("author","community"):
+        await ingest.save_project_ref(url)
+        await approve_project(pid)
+    else:
+        await db.run("UPDATE projects SET status='approved' WHERE id=?", (pid,))
+    return {"id":pid,"status":"approved"}
 
 
 # ───────────── голоса, вердикты, избранное ─────────────
