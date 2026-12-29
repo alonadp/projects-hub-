@@ -137,6 +137,13 @@ def _seconds_until(hour_utc: int, minute: int = 0, weekday: int | None = None) -
     return (nxt - now).total_seconds()
 
 
+async def refresh_indexed_promos():
+    """Keep the promo catalogue current without ever generating candidate projects."""
+    from . import radar, tgindex
+    if config.RADAR and await tgindex.count():
+        log.info("promo radar: %d codes", await radar.collect_promos())
+
+
 async def run_scheduler(bot) -> None:
     """Один цикл на все задачи; ошибки одной не валят остальные."""
     from aiogram.types import BufferedInputFile
@@ -202,9 +209,7 @@ async def run_scheduler(bot) -> None:
                     if config.WATCH_AUTO:
                         log.info("watch: added channels: %s", await tgindex.discover(userbot.CLIENT))
                     log.info("watch: new posts %d, in index %d", await tgindex.refresh_all(userbot.CLIENT), await tgindex.cleanup())
-                if config.RADAR and await tgindex.count():
-                    from . import radar
-                    log.info("radar: %s", await radar.run())
+                await refresh_indexed_promos()
             except Exception:
                 log.exception("watch job failed")
             await asyncio.sleep(3 * 3600)
