@@ -221,7 +221,7 @@ function mosaicCard(p, index=0) {
   </article>`;
 }
 function adminDots(id) {
-  return `<button class="admin-dots" data-act="adminmenu" data-id="${Number(id)}" aria-label="Управление проектом">⋯</button>`;
+  return `<button class="admin-dots" data-act="adminmenu" data-id="${Number(id)}" aria-label="Редактировать или скрыть проект" title="Редактировать или скрыть проект">✎</button>`;
 }
 function adminBar() {
   return `<div class="adminbar"><button class="btn main" data-act="addproject">${ic('plus',14)} Добавить проект</button><button class="btn" data-act="adminarchive">Архив</button></div>`;
@@ -253,7 +253,6 @@ function homeView() {
   <div id="list">${listHtml()}</div>
   <div id="author-projects">${authorHtml()}</div>
   <div id="community-chats">${communityHtml()}</div>
-  ${S.me?.is_admin?'':'<button class="btn block addrow" data-act="addproject">'+ic('plus',14)+' Предложить проект</button>'}
 
   <button class="liveentry" data-act="tab" data-key="live"><span class="radarmini"></span><span><b>ЖИВОЙ РАДАР</b><small>Сигналы сообщества</small></span><i>→</i></button>
   <button class="btn block sosbottom" data-act="sos">Попал на скам? Что делать →</button>`;
@@ -792,7 +791,7 @@ function openSheet(p=null) {
     <label class="f"><span>Telegram (необязательно)</span><input id="f_tg" placeholder="@username или t.me/…" value="${esc(p?.tg_url||'')}"></label>
     <label class="f"><span>Коротко, в чём суть</span><input id="f_short" maxlength="120" value="${esc(p?.short_desc||'')}"></label>
     <label class="f"><span>Подробнее</span><textarea id="f_desc" maxlength="1500">${esc(p?.description||'')}</textarea></label>
-    <button class="btn main block" data-act="submit" data-id="${editing?Number(p.id):''}">${editing?'Сохранить':admin?'Добавить':'Отправить на модерацию'}</button>`);
+    <button class="btn main block" data-act="submit" data-id="${editing?Number(p.id):''}">${editing?'Сохранить':'Добавить в каталог'}</button>`);
 }
 function guardAdmin(){if(!S.me?.is_admin)throw new Error('Только для админа');}
 function adminFind(id){return [...(S.items||[]),...S.authorProjects,...S.communityChats,...(S.archived||[])].find(p=>Number(p.id)===Number(id));}
@@ -907,17 +906,6 @@ function promoCard(p, fallback) {
     <div class="promo-code-row"><code>${esc(p.code)}</code><button class="btn main" data-act="copycode" data-code="${esc(p.code)}" aria-label="Скопировать промокод">${ic('copy',16)} Копировать</button></div>
   </article>`;
 }
-function radarBlock() {
-  if (!S.me || !S.me.is_admin) return '';
-  const R = S.radar;
-  const items = R ? R.items.map(i => `<div class="cb" style="margin:8px 0;padding:10px 0;border-bottom:1px solid var(--line)"><div class="ch"><b>${esc(i.name)}</b><span>каналов: ${i.chans}</span></div>
-      <div class="muted" style="font-size:12.5px;overflow-wrap:anywhere;word-break:normal">${esc(i.short_desc || '')}<br>${esc(i.url)}</div>
-      <div class="two" style="margin-top:8px"><button class="btn main" data-act="radarok" data-id="${i.id}">Одобрить</button><button class="btn" data-act="radarno" data-id="${i.id}">Отклонить</button></div></div>`).join('') : '';
-  return `<section class="card2 admin-radar"><div class="c2h"><b>Радар проектов</b><span>Только для администратора</span></div>
-    <p class="muted" style="margin:0 0 10px">Новые проекты из каналов. Публикуются только после одобрения.</p>
-    <button class="btn main block" data-act="radarrun">Найти новые проекты</button>
-    ${R ? (items || '<div class="muted" style="margin-top:10px">Кандидатов в очереди нет.</div>') : '<div class="muted" style="margin-top:10px">Загрузка…</div>'}</section>`;
-}
 function promosBlock() {
   const latestPromos=visiblePromoRows(S.promoList,7);
   const promoRows=S.promoSearch?visiblePromoRows(S.promoSearch.promos,14):latestPromos;
@@ -951,7 +939,6 @@ function profileView() {
 
   <button class="btn block" data-act="welcome" style="margin:10px 0">О Radarapps · заставка</button>
   ${promosBlock()}
-  ${radarBlock()}
   ${P.my_projects.filter(p=>!['author','community'].includes(p.category)).length?`<h3 class="ctitle" style="margin-top:20px">Мои предложения</h3>${P.my_projects.filter(p=>!['author','community'].includes(p.category)).map(card).join('')}`:''}`;
 
 }
@@ -988,7 +975,6 @@ async function loadTab(tab) {
   if (tab === 'profile') {
     S.profile = await api('/profile');
     const tasks=[api('/promos').then(r=>{S.promoList=r.promos;}).catch(e=>{S.promoList=[];toast(e.message);})];
-    if(S.me?.is_admin)tasks.push(api('/radar').then(r=>{S.radar=r;}).catch(()=>{}));
     await Promise.all(tasks);
   }
 }
@@ -1066,7 +1052,7 @@ const actions = {
   sos: () => { hap(); sosSheet(); },
   flt(el) { if(el.dataset.key!=='none')return; S.flt.none=!S.flt.none;hap();render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },
-  addproject: () => openSheet(),
+  addproject: () => {guardAdmin();openSheet();},
   ownjump: () => $('#author-projects')?.scrollIntoView({block:'start',behavior:'auto'}),
   chatjump: () => $('#community-chats')?.scrollIntoView({block:'start',behavior:'auto'}),
   addchat: () => {guardAdmin();openSheet({category:'community'});},
@@ -1098,14 +1084,6 @@ const actions = {
     } catch (e) { toast(e.message); }
     render();
   },
-  async radarrun(el) {
-    el.disabled = true; el.textContent = 'Ищу…';
-    try { const r = await api('/radar/run', { method: 'POST' }); S.radar = await api('/radar'); toast(r.found ? `Найдено ${r.found}, в очереди ${r.created}` : 'Новых проектов пока нет'); }
-    catch (e) { toast(e.message); }
-    render();
-  },
-  async radarok(el) { try { await api(`/radar/${el.dataset.id}/approve`, { method: 'POST' }); S.radar = await api('/radar'); toast('Добавлено в каталог'); } catch (e) { toast(e.message); } render(); },
-  async radarno(el) { try { await api(`/radar/${el.dataset.id}/reject`, { method: 'POST' }); S.radar = await api('/radar'); } catch (e) { toast(e.message); } render(); },
   async qa(el) {
     hap(); S.quiz.a[el.dataset.k] = el.dataset.v;
     if (S.quiz.step < QUIZ.length - 1) { S.quiz.step++; render(); window.scrollTo(0, 0); return; }
