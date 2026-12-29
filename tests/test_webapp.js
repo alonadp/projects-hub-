@@ -31,18 +31,31 @@ assert(terms.includes('&lt;script&gt;'));
 assert(!terms.includes('<script>'));
 assert(!terms.includes('не нужно'));
 console.log('Conditional deposits and high-return warnings render without overstating evidence.');
-vm.runInContext(`S.radar={channels:31,items:[{id:2,name:'Проект',short_desc:'Текст',url:'https://t.me/example_bot',chans:2}],promos:[{code:'CAT2026',service:'t.me/example_bot',context:'<img onerror="evil">',last_ts:1700000000,chans:2,source:'https://t.me/demo_channel/7'}]}; S.radarTab='promos'`,ctx);
-const promo=vm.runInContext('radarBlock()', ctx);
+vm.runInContext(`const promoNow=Math.floor(Date.now()/1000);
+S.radar={channels:31,items:[{id:2,name:'Проект',short_desc:'Текст',url:'https://t.me/example_bot',chans:2}],promos:[
+{code:'CAT2026',service:'t.me/example_bot',context:'<img onerror="evil">',last_ts:promoNow-300,chans:2,source:'https://t.me/demo_channel/7'},
+{code:'LATEST',service:'t.me/other_bot',last_ts:promoNow-60,context:'Чужой рекламный текст',source:'https://t.me/foreign_channel/9'},
+{code:'LATEST',service:'t.me/other_bot',last_ts:promoNow-120},
+{code:'STALE',service:'t.me/old_bot',last_ts:promoNow-8*86400}
+]}; S.promoList=S.radar.promos`,ctx);
+const promo=vm.runInContext('promosBlock()', ctx);
 assert(promo.includes('Искать по названию'));assert(promo.includes('Все свежие промокоды'));assert(promo.includes('CAT2026'));
-assert(promo.includes('https://t.me/demo_channel/7'));assert(promo.includes('Код · не проверен'));
-assert(!promo.includes('Одобрить'));assert(promo.includes('&lt;img onerror='));
-const projects=vm.runInContext("S.radarTab='projects'; radarBlock()",ctx);
-assert(projects.includes('Одобрить'));assert(!projects.includes('CAT2026'));
-console.log('Radar shows projects and promo codes in separate tabs with source and copy action.');
+assert(promo.includes('Активация кодов не проверена'));assert(promo.includes('Копировать'));
+assert(promo.indexOf('LATEST')<promo.indexOf('CAT2026'));assert.equal((promo.match(/<code>LATEST<\/code>/g)||[]).length,1);
+for(const noise of ['https://t.me/','demo_channel','foreign_channel','Чужой рекламный текст','onerror','каналов','STALE','Одобрить','t.me/example_bot']) assert(!promo.includes(noise), noise);
+const projects=vm.runInContext('radarBlock()',ctx);
+assert(projects.includes('Одобрить'));assert(!projects.includes('CAT2026'));assert(!projects.includes('Промокоды'));
+vm.runInContext('S.me.is_admin=false',ctx);
+assert.equal(vm.runInContext('radarBlock()',ctx),'');
+assert(vm.runInContext('promosBlock()',ctx).includes('CAT2026'));
+assert(vm.runInContext('homeView()',ctx).includes('data-act="openpromos"'));
+vm.runInContext('S.me.is_admin=true',ctx);
+console.log('Recent promo codes are sorted, deduplicated, copyable and never display source posts or channels.');
 
-vm.runInContext(`S.radarTab='promos'; S.promoQuery='PONSCAT'; S.promoSearch={query:'PONSCAT',checked:2,promos:[{code:'CATNICE',context:'PONSCAT',last_ts:1700000000,chans:1,source:'https://t.me/demo_channel/9'}]}`,ctx);
-const search=vm.runInContext('radarBlock()',ctx);
+vm.runInContext(`S.promoQuery='PONSCAT'; S.promoSearch={query:'PONSCAT',checked:2,promos:[{code:'CATNICE',context:'PONSCAT',last_ts:promoNow-10*86400,chans:1,source:'https://t.me/demo_channel/9'}]}`,ctx);
+const search=vm.runInContext('promosBlock()',ctx);
 assert(search.includes('CATNICE'));assert(!search.includes('CAT2026'));assert(search.includes('value="PONSCAT"'));
+assert(search.includes('Результаты поиска за 14 дней'));assert(!search.includes('demo_channel'));assert(!search.includes('проверено совпавших постов'));
 assert(vm.runInContext("TABS.filter(([k])=>k!=='deals'||S.dealsEnabled).length",ctx)===4);
 
 assert(!source.includes('/check/quick'));
