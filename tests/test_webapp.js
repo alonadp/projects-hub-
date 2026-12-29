@@ -149,3 +149,12 @@ assert(withChats.includes('Полезные чаты'));assert(withChats.include
 assert(!vm.runInContext('listHtml()',ctx).includes('Игровой чат'));
 vm.runInContext('S.me.is_admin=false',ctx);assert(!vm.runInContext('homeView()',ctx).includes('data-act="addchat"'));
 console.log('Public chat section is separate, admin adds chats, earnings list stays focused.');
+
+// Steel-blue brand accent throughout shared controls and radar layers.
+assert(style.includes('--accent:#87B5D6'));
+assert(style.includes('--accent-rgb:135,181,214'));
+assert(!/#c6f500|#a9d300|#c[89]f26b|184,255,60/i.test(style));
+assert(entry.includes('style.css?v=48'));
+assert(style.includes('--bad:#ff6b5e'));
+assert(style.includes('.cat-radar:not(.rabbit-risk) img{filter:hue-rotate(128deg) saturate(.58)}'));
+console.log('Steel-blue brand palette, refreshed CSS cache and independent risk colors.');
