@@ -15,7 +15,7 @@ const hap = () => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOcc
 const S = {
   tab: 'catalog', me: null, cats: [],
   section: null, cat: 'all', sort: 'new', q: '', flt: {},
-  items: null, authorProjects: [], communityChats: [], fav: null, feed: null, board: null, boardTab: 'projects',
+  items: null, catalogError: null, authorProjects: [], communityChats: [], fav: null, feed: null, board: null, boardTab: 'projects',
   deals: {}, dealSection: 'vibe', dealsEnabled: false, promoList: null, promoQuery: '', promoSearch: null,
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null, live: null, liveFilter: "all", watch: {},
@@ -240,7 +240,7 @@ function communityHtml() {
   return `<section class="own-projects communities"><div class="section-top"><h3>Полезные чаты</h3>${S.me?.is_admin?'<button class="btn" data-act="addchat">+ Добавить чат</button>':''}</div><p class="muted">Общайся, обменивайся опытом и находи единомышленников.</p>${chats.map(p=>`<article class="author-card community-card">${projectArt(p,true)}<div><b>${esc(p.name)}</b><small>${esc(p.short_desc)}</small></div><button class="btn main" data-act="link" data-url="${esc(p.url)}">Вступить</button>${S.me?.is_admin?adminDots(p.id):''}</article>`).join('')}${!chats.length?'<p class="muted">Добавь ссылки на свои чаты, чтобы они появились у пользователей.</p>':''}</section>`;
 }
 function catalogData(r) {
-  S.items=r.items||[];S.featured=r.featured||[];S.authorProjects=r.author_projects||[];S.communityChats=r.community_chats||[];
+  S.catalogError=null; S.items=r.items||[];S.featured=r.featured||[];S.authorProjects=r.author_projects||[];S.communityChats=r.community_chats||[];
 }
 
 function homeView() {
@@ -290,8 +290,12 @@ function featHtml() {
       <div class="fb"><b>${esc(p.name)}${vbadge(p, 14)}</b><span>${esc(p.short_desc)}</span></div>
       ${trustRing(p)}</article>`).join('')}</div>`;
 }
+function catalogLoadingHtml() {
+  if(S.catalogError) return `<div class="box catalog-retry"><p>Не удалось загрузить проекты.</p><button class="btn block" data-act="reloadcatalog">Повторить</button></div>`;
+  return `<div class="found"><span>Проекты</span></div><div class="mosaic-grid catalog-skeleton" role="status" aria-label="Загрузка проектов" aria-busy="true">${Array.from({length:6},()=>'<div class="mosaic-card skeleton-card" aria-hidden="true"><i class="skeleton-icon"></i><i class="skeleton-line"></i><i class="skeleton-line short"></i><i class="skeleton-footer"></i></div>').join('')}</div>`;
+}
 function listHtml() {
-  if (!S.items) return '<div class="empty rabbit-empty-box">'+radarRabbit('loading')+'<span>Загрузка…</span></div>';
+  if (!S.items) return catalogLoadingHtml();
   const list = filtered();
   if (!list.length) return (S.q.trim() && (authorHtml()||communityHtml())) ? '<div class="found">В каталоге заработка нет результатов</div>' : '<div class="empty rabbit-empty-box">'+radarRabbit('empty')+'<span>Ничего не найдено.<br>Попробуй другой запрос.</span></div>';
   const arrival = S.revealMosaic;
@@ -966,7 +970,11 @@ function render() {
   syncBack();
 }
 async function loadTab(tab) {
-  if (tab === 'catalog') { const r = await api('/projects'); catalogData(r); }
+  if (tab === 'catalog') {
+    S.catalogError=null;
+    try {catalogData(await api('/projects'));}
+    catch(e){S.catalogError=e.message||'Ошибка загрузки';throw e;}
+  }
   if (tab === 'live') S.live = await api('/live-radar');
   if (tab === 'deals') S.deals[S.dealSection] = (await api('/deals?section=' + S.dealSection)).items;
   if (tab === 'fav') S.fav = (await api('/favorites')).items;
@@ -986,6 +994,10 @@ const actions = {
     if (el.dataset.key === 'catalog') S.section = null;
     S.tab = el.dataset.key; hap(); render(); window.scrollTo(0, 0);
     await loadTab(S.tab); if (S.pid == null) render();
+  },
+  async reloadcatalog() {
+    S.catalogError=null;render();
+    try {await loadTab('catalog');} finally {if(S.tab==='catalog'&&S.pid==null)render();}
   },
   async tilefav(el) {
     const id=+el.dataset.id, p=(S.items||[]).find(x=>x.id===id);
@@ -1263,7 +1275,6 @@ function startEntry(force=false) {
 }
 
 /* ───────── старт ───────── */
-const me0Quiz = () => !S.quiz;
 (async function boot() {
   startEntry();
   try {
@@ -1276,8 +1287,7 @@ const me0Quiz = () => !S.quiz;
     return;
   }
   render();
-  try { const r = await api('/projects'); catalogData(r); } catch (e) { toast(e.message); }
-  if (me0Quiz()) { try { S.match = (await api('/match')).items; } catch (e) {} }
+  try { await loadTab('catalog'); } catch (e) { toast(e.message); }
   if (S.pid == null && !S.quiz) render();
   const sp0 = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || params.get('ref') || '';
   if (/^r_\d+$/.test(sp0)) api('/ref', { method: 'POST', body: { code: sp0 } }).catch(() => {});

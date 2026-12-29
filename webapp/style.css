@@ -628,3 +628,13 @@ img[src="/rabbit-welcome.webp"]{clip-path:polygon(31.04% 0.48%,32.56% 0.77%,32.7
 .promo-shortcut{display:flex;justify-content:flex-end;margin:3px 0 4px}
 .promo-shortcut button{color:var(--accent);font:600 12px/1.2 Inter,sans-serif;padding:6px 4px}
 .admin-radar .c2h span{font-size:10px}
+
+/* Initial catalogue: the existing layout stays in place while the cards arrive. */
+.catalog-skeleton{pointer-events:none}
+.skeleton-card{min-height:130px;display:flex;flex-direction:column;gap:8px;background:var(--s1);border-color:var(--line)}
+.skeleton-card i{display:block;border-radius:6px;background:var(--s2)}
+.skeleton-card .skeleton-icon{width:46px;height:46px;border-radius:12px}
+.skeleton-card .skeleton-line{height:12px;width:82%}
+.skeleton-card .skeleton-line.short{width:53%;height:10px}
+.skeleton-card .skeleton-footer{width:100%;height:20px;margin-top:auto}
+.catalog-retry p{margin:0 0 10px;text-align:center;color:var(--mut)}
