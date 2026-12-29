@@ -245,7 +245,7 @@ function catalogData(r) {
 
 function homeView() {
   return `
-  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Радар проектов · отзывы</div></div><div class="brand-scout" aria-hidden="true"><img class="brandcat" src="/rabbit-idle.webp" alt="" width="280" height="302"></div></header>
+  <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Радар проектов · отзывы</div></div><div class="brand-scout" aria-hidden="true"><div class="cat-orbit"></div><div class="cat-sweep"></div><img class="brandcat" src="/rabbit-idle.webp" alt="" width="280" height="302"></div></header>
   ${S.me?.is_admin?adminBar():''}
   ${catalogFilters(false)}
   <div id="feat">${featHtml()}</div>
@@ -442,7 +442,7 @@ function paintProject() {
     ${proofsHtml(p)}
     ${shotsHtml(p)}
     ${p.description ? `<details class="box"><summary>Подробное описание</summary><p class="desc">${esc(p.description)}</p></details>` : ''}
-    <button class="btn block" data-act="checksheetproject">${ic('shield',18)} Быстрая проверка на скам</button>
+    <button class="btn block" data-act="scan">${ic('shield',18)} Проверить проект</button>
     ${SIMPLE ? '' : riskHtml(p)}
     ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
     <div class="box">
@@ -561,20 +561,11 @@ function radarRabbit(state='idle') {
   return `<div class="cat-radar rabbit-${state} ${state==='scan'?'cat-scan':''}" aria-hidden="true"><span class="cat-orbit"></span><span class="cat-sweep"></span><img src="/rabbit-${state}.webp" alt="" width="252" height="340"></div>`;
 }
 function checkSheet(prefill) {
-  showSheet(`<div class="cat-intro"><div><h3>Проверка на скам</h3><p class="muted">На слуху. Не на веру.</p></div>${radarRabbit()}</div><p class="muted">Проверь ссылку на сайт или Telegram-бота: данные каталога, локальная база и доступность.</p>
+  showSheet(`<div class="cat-intro"><div><h3>Проверка на скам</h3><p class="muted">На слуху. Не на веру.</p></div>${radarRabbit()}</div><p class="muted">Вставь ссылку на сайт или Telegram-бота. Радар проверит доступность, открытые источники, отзывы и признаки риска.</p>
     <label class="f"><span>Ссылка</span><input id="chk_url" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="example.com или t.me/name_bot" value="${esc(prefill || '')}"></label>
-    <button class="btn main block" data-act="runcheck">${ic('shield',18)} Быстрая проверка</button>
-    <div class="hint">Отсутствие жалоб не означает, что проект безопасен. Полный анализ доступен после результата.</div>`);
+    <button class="btn main block" data-act="runcheck">${ic('shield',18)} Проверить проект</button>
+    <div class="hint">Проверка может занять до двух минут. Отсутствие жалоб не означает, что проект безопасен.</div>`);
   setTimeout(()=>{const i=$('#chk_url');if(i&&!prefill)i.focus();},150);
-}
-function quickResultHtml(r, original) {
-  const verdict = {serious:'Серьёзные сигналы риска', warning:'Есть тревожные признаки', unknown:'Недостаточно данных для вывода'}[r.status];
-  return `<div class="cat-intro"><h3>${esc(r.key)}</h3>${radarRabbit(r.status === "unknown" ? "unknown" : "risk")}</div><div class="box"><b class="rsc ${r.status==='serious'?'bad':r.status==='warning'?'mid':''}">${esc(verdict)}</b>
-    <ul class="rlist">${(r.warnings||[]).map(x=>`<li class="bad">! ${esc(x)}</li>`).join('')}${(r.facts||[]).map(x=>`<li class="info">i ${esc(x)}</li>`).join('')}</ul></div>
-    ${(r.sources||[]).map(x=>`<button class="ownlink" data-act="link" data-url="${esc(x.url)}">${esc(x.title)}</button>`).join('')}
-    ${r.catalog_id?`<button class="btn main block" data-act="open" data-id="${r.catalog_id}">Открыть карточку и отзывы</button>`:''}
-    <button class="btn block" data-act="deepcheck" data-url="${esc(original)}">Углублённый анализ (дольше)</button>
-    <p class="hint">Быстрая проверка смотрит только доступность, локальные данные и отзывы каталога, не весь интернет. Это не гарантия безопасности.</p>`;
 }
 /* ожидание: радар и подсказки, что обычно проверяется (это не настоящий ход проверки) */
 const SCAN_STEPS = ['Смотрю домен', 'Читаю сайт', 'Сверяю с базами фишинга', 'Ищу отзывы', 'Почти готово, ещё немного'];
@@ -597,19 +588,15 @@ function extChecks(p) {
     <div class="hint">Это чужие сервисы, их оценки мы не контролируем. Если сайта нет в базах, это ещё не значит, что он честный.</div></div>`;
 }
 async function runCheck() {
-  const url = ($('#chk_url')||{}).value;
-  if (!url || url.trim().length<3) throw new Error('Вставь ссылку');
-  showSheet(`<h3>Быстрая проверка</h3><div class="scanwait">${radarRabbit("scan")}<p>Сверяю данные и доступность…</p></div>`);
-  const waitBox=$('.sheet-box');
-  try {
-    const r=await api('/check/quick',{method:'POST',body:{url:url.trim()}});
-    if (waitBox && waitBox.isConnected) waitBox.innerHTML=quickResultHtml(r,url.trim());
-  } catch(e) {if(!waitBox || !waitBox.isConnected) return; checkSheet(url);const box=$('.sheet-box');if(box)box.insertAdjacentHTML('beforeend',`<div class="alert">${esc(e.message)}</div>`);}
+  const url = ($('#chk_url')||{}).value?.trim();
+  if (!url || url.length<3) throw new Error('Вставь ссылку');
+  await deepCheck(url);
 }
 async function deepCheck(url) {
-  scanWait('Углублённый анализ');
-  try {const r=await api('/check',{method:'POST',body:{url}});const box=$('.sheet-box');if(box)box.innerHTML=`<h3>${esc(r.key)}</h3>${scanResultHtml(r,{cached:r.cached})}`;}
-  catch(e){checkSheet(url);const box=$('.sheet-box');if(box)box.insertAdjacentHTML('beforeend',`<div class="alert">${esc(e.message)}</div>`);}
+  scanWait('Проверка проекта');
+  const waitBox=$('.sheet-box');
+  try {const r=await api('/check',{method:'POST',body:{url}});if(waitBox?.isConnected)waitBox.innerHTML=`<h3>${esc(r.key)}</h3>${scanResultHtml(r,{cached:r.cached})}`;}
+  catch(e){if(!waitBox?.isConnected)return;checkSheet(url);const box=$('.sheet-box');if(box)box.insertAdjacentHTML('beforeend',`<div class="alert">${esc(e.message)}</div>`);}
 }
 async function runScan() {
   scanWait('Проверка на скам');
@@ -1001,9 +988,7 @@ const actions = {
   tilecheck(el) {const p=(S.items||[]).find(x=>x.id===+el.dataset.id);if(p) checkSheet(p.url);},
   tilereviews(el) {return openProject(+el.dataset.id,true);},
   welcome() {S.tab='catalog';S.section=null;S.q='';S.cat='all';S.flt={};S.sort='new';render();window.scrollTo(0,0); startEntry(true);},
-  deepcheck(el) {return deepCheck(el.dataset.url);},
   homecheck() { checkSheet(($('#home_check') || {}).value || ''); },
-  checksheetproject() { checkSheet(S.project.url); },
   signalsheet: () => signalSheet(),
   livefilter(el) { S.liveFilter = el.dataset.key; render(); },
   async watchlive(el) {
