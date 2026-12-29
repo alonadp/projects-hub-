@@ -53,9 +53,9 @@ async def dashboard_text() -> str:
           (SELECT COUNT(*) FROM users WHERE created_at>:day) users_day,
           (SELECT COUNT(*) FROM users WHERE created_at>:week) users_week,
           (SELECT COUNT(*) FROM users WHERE pro_until>:now) pro,
-          (SELECT COUNT(*) FROM projects WHERE status='approved') proj,
-          (SELECT COUNT(*) FROM projects WHERE status='approved' AND created_at>:day) proj_day,
-          (SELECT COUNT(*) FROM projects WHERE status='approved' AND online=0) down,
+          (SELECT COUNT(*) FROM projects WHERE status='approved' AND category NOT IN ('author','community')) proj,
+          (SELECT COUNT(*) FROM projects WHERE status='approved' AND category NOT IN ('author','community') AND created_at>:day) proj_day,
+          (SELECT COUNT(*) FROM projects WHERE status='approved' AND category NOT IN ('author','community') AND online=0) down,
           (SELECT COUNT(*) FROM projects WHERE status='pending') pend,
           (SELECT COUNT(*) FROM proofs WHERE status='pending') proofs_pend,
           (SELECT COUNT(*) FROM claims WHERE status='pending') claims_pend,
@@ -103,7 +103,7 @@ async def dashboard_text() -> str:
 
 # ───────────── дайджест ─────────────
 async def top5_text(bot_username: str = "") -> str | None:
-    rows = await db.q(services.BASE + " WHERE p.status='approved' AND p.online IS NOT 0",
+    rows = await db.q(services.BASE + " WHERE p.status='approved' AND p.category NOT IN ('author','community') AND p.online IS NOT 0",
                       {"uid": 0, "since": int(time.time()) - 7 * 86400})
     items = [services.enrich(r, 0) for r in rows]
     items = [i for i in items if i["trust"] >= 45 and not i["flag"] and i["risk"]["level"] != "high"]

@@ -275,7 +275,7 @@ async def run(rows, admin_id, progress=None):
                         pending = next((p for p in matches if p["status"] == "pending"), None)
                         if approved:
                             if financial:
-                                await db.run("UPDATE projects SET category=? WHERE id=? AND status='approved'",
+                                await db.run("UPDATE projects SET category=? WHERE id=? AND status='approved' AND category NOT IN ('author','community')",
                                              (FINANCIAL_CATEGORIES[row["category"]], approved["id"]))
                             result.update(state="approved", pid=approved["id"])
                         elif pending:

@@ -177,7 +177,8 @@ async def get_project(pid: int, uid: int) -> dict | None:
 
 
 async def list_projects(uid: int, *, only_ids=None, cat=None, q=None, sort="trust") -> list[dict]:
-    rows = await db.q(BASE + " WHERE p.status='approved'", {"uid": uid, "since": _since()})
+    condition = "p.category IN ('author','community')" if cat in ("author","community") else "p.category NOT IN ('author','community')"
+    rows = await db.q(BASE + " WHERE p.status='approved' AND " + condition, {"uid": uid, "since": _since()})
     items = [enrich(r, uid) for r in rows]
     if only_ids is not None:
         items = [p for p in items if p["id"] in only_ids]

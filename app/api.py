@@ -6,12 +6,13 @@ import json
 import os
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import check, config, db, deals, ingest, live_radar, match, risk, services, siteinfo, social, webintel, project_art
+from . import check, config, db, deals, identity, ingest, live_radar, match, risk, services, siteinfo, social, webintel, project_art
 from .auth import current_user
 from .bot import (approve_project, bot, notify_admins_claim, notify_admins_new_project,
                   notify_admins_proof, notify_users)
@@ -220,11 +221,18 @@ async def save_quiz(body: QuizIn, user=Depends(current_user)):
 
 @router.get("/projects")
 async def projects(cat: str = "all", q: str = "", sort: str = "trust", user=Depends(current_user)):
+    if cat in ("author","community"):
+        raise HTTPException(400, "Авторские проекты в отдельном разделе")
     items = await services.list_projects(user["id"], cat=cat, q=q.strip()[:60], sort=sort)
     allp = items if (cat == "all" and not q.strip()) else await services.list_projects(user["id"])
     featured = [p for p in allp if p["featured"]]
     featured.sort(key=lambda p: -p["featured_until"])
-    return {"items": items, "total": len(items), "featured": featured[:10]}
+    author = await services.list_projects(user["id"], cat="author", sort="new")
+    # Public author cards carry no earning/trust metrics.
+    chats = await services.list_projects(user["id"], cat="community", sort="new")
+    def cards(rows):
+        return [{k:p[k] for k in ("id","name","category","short_desc","url","tg_url","created_at")} for p in rows]
+    return {"items": items, "total": len(items), "featured": featured[:10], "author_projects": cards(author), "community_chats": cards(chats)}
 
 
 @router.get("/projects/{pid}/art")
@@ -244,7 +252,7 @@ async def project_image(pid: int):
 @router.get("/projects/{pid}")
 async def project(pid: int, user=Depends(current_user)):
     p = await services.get_project(pid, user["id"])
-    if not p or (p["status"] != "approved" and not (p["mine"] or user["is_admin"])):
+    if not p or (p["status"] == "archived" and not user["is_admin"]) or (p["status"] != "approved" and not (p["mine"] or user["is_admin"])):
         raise HTTPException(404, "Проект не найден")
     p["live_watching"] = bool(await db.q1("SELECT 1 x FROM live_watch WHERE project_id=? AND user_id=?", (pid,user["id"])))
     return p
@@ -252,12 +260,16 @@ async def project(pid: int, user=Depends(current_user)):
 
 @router.post("/projects")
 async def submit(body: SubmitIn, user=Depends(current_user)):
-    if body.category not in config.CATEGORY_KEYS:
+    if body.category not in config.CATEGORY_KEYS and not (body.category in ("author","community") and user["is_admin"]):
         raise HTTPException(400, "Неизвестная категория")
-    url = services.normalize_url(body.url)
-    if "." not in url or " " in url:
-        raise HTTPException(400, "Некорректная ссылка")
-    tg = services.normalize_url(body.tg_url) if body.tg_url.strip() else ""
+    url = _project_url(body.url)
+    tg = _project_url(body.tg_url, optional=True)
+    if body.category == "community" and urlsplit(url).hostname not in ("t.me","telegram.me"):
+        raise HTTPException(400, "Нужна ссылка на Telegram-чат")
+    if "t.me/negadaibot" in {identity.telegram_target(url),identity.telegram_target(tg)} and body.category != "author":
+        raise HTTPException(400, "«Не гадай» относится к авторским проектам")
+    if len(body.name.strip())<2 or len(body.short_desc.strip())<5:
+        raise HTTPException(400, "Заполни название и описание")
     try:
         keys = {ingest.dup_key(url)}
         if not user["is_admin"]:  # чужие реф-коды не сохраняем: подставляем реф-ссылку каталога или убираем параметр
@@ -266,7 +278,7 @@ async def submit(body: SubmitIn, user=Depends(current_user)):
             keys.add(ingest.dup_key(url))
     except ValueError:
         raise HTTPException(400, "Некорректная ссылка")
-    for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending')"):
+    for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending','archived')"):
         if ingest.dup_key(p["url"]) in keys:
             raise HTTPException(409, "Такой проект уже есть в каталоге или на модерации")
     if not user["is_admin"]:
@@ -283,7 +295,12 @@ async def submit(body: SubmitIn, user=Depends(current_user)):
          user["id"], int(time.time())),
     )
     if user["is_admin"]:
-        await approve_project(pid)
+        if body.category not in ("author","community"):
+            await ingest.save_project_ref(url)
+        if body.category in ("author","community"):
+            await db.run("UPDATE projects SET status='approved' WHERE id=?", (pid,))
+        else:
+            await approve_project(pid)
         return {"id": pid, "status": "approved"}
     asyncio.create_task(notify_admins_new_project(pid))
     return {"id": pid, "status": "pending"}
@@ -475,7 +492,7 @@ async def feed(user=Depends(current_user)):
     rows = await db.q(
         """SELECT e.id, e.type, e.ts, e.text, e.project_id, p.name AS project_name, p.category,
                   u.first_name, u.username
-           FROM events e JOIN projects p ON p.id=e.project_id AND p.status='approved'
+           FROM events e JOIN projects p ON p.id=e.project_id AND p.status='approved' AND p.category NOT IN ('author','community')
            LEFT JOIN users u ON u.id=e.user_id
            WHERE NOT (e.type='comment' AND EXISTS(SELECT 1 FROM comments c WHERE c.id=e.ref AND c.is_deleted=1))
            ORDER BY e.ts DESC LIMIT 60"""
@@ -724,6 +741,76 @@ async def deals_refresh(section: str = "vibe", user=Depends(current_user)):
 def _admin(user):
     if not user["is_admin"]:
         raise HTTPException(403, "Только для админа")
+
+
+def _project_url(raw: str, *, optional=False) -> str:
+    if optional and not raw.strip():
+        return ""
+    url = services.normalize_url(raw)
+    try:
+        p = urlsplit(url)
+        if (p.scheme not in ("http","https") or not p.hostname or "." not in p.hostname
+                or p.username or p.password or p.port not in (None,80,443) or any(c.isspace() for c in url)):
+            raise ValueError()
+        ingest.dup_key(url)
+    except ValueError:
+        raise HTTPException(400, "Некорректная ссылка")
+    return url
+
+
+@router.get("/admin/projects/archived")
+async def archived_projects(user=Depends(current_user)):
+    _admin(user)
+    return {"items": await db.q("SELECT id,name,category,short_desc,url,tg_url,description FROM projects WHERE status='archived' ORDER BY id DESC")}
+
+
+@router.patch("/admin/projects/{pid}")
+async def admin_edit_project(pid: int, body: SubmitIn, user=Depends(current_user)):
+    _admin(user)
+    if body.category not in config.CATEGORY_KEYS | {"author","community"}:
+        raise HTTPException(400, "Неизвестная категория")
+    old = await db.q1("SELECT id,url,status,category FROM projects WHERE id=?", (pid,))
+    if not old or old["status"] not in ("approved","archived"):
+        raise HTTPException(404, "Проект не найден")
+    url, tg = _project_url(body.url), _project_url(body.tg_url, optional=True)
+    if body.category == "community" and urlsplit(url).hostname not in ("t.me","telegram.me"):
+        raise HTTPException(400, "Нужна ссылка на Telegram-чат")
+    if "t.me/negadaibot" in {identity.telegram_target(url),identity.telegram_target(tg)}:
+        # This is explicitly an entertainment bot, not an earning project.
+        if body.category != "author":
+            raise HTTPException(400, "«Не гадай» относится к авторским проектам")
+    if any(ingest.dup_key(row["url"]) == ingest.dup_key(url) for row in await db.q(
+            "SELECT url FROM projects WHERE id!=? AND status IN ('approved','pending','archived')", (pid,))):
+        raise HTTPException(409, "Такой проект уже есть")
+    if ingest.dup_key(url) != ingest.dup_key(old["url"]) and not (old["category"] == body.category == "community"):
+        raise HTTPException(400, "Нельзя заменять проект другим: создай отдельную карточку, чтобы не переносить чужие отзывы")
+    name, short = body.name.strip(), body.short_desc.strip()
+    if len(name)<2 or len(short)<5:
+        raise HTTPException(400,"Заполни название и описание")
+    await db.run("UPDATE projects SET name=?,category=?,short_desc=?,description=?,url=?,tg_url=? WHERE id=?",
+                 (name,body.category,short,body.description.strip(),url,tg,pid))
+    if body.category not in ("author","community"):
+        await ingest.save_project_ref(url)
+    return {"ok": True}
+
+
+class AdminStatusIn(BaseModel):
+    action: str = Field(pattern="^(archive|restore)$")
+
+
+@router.post("/admin/projects/{pid}/status")
+async def admin_project_status(pid: int, body: AdminStatusIn, user=Depends(current_user)):
+    _admin(user)
+    src, target = ("approved","archived") if body.action == "archive" else ("archived","approved")
+    old = await db.q1("SELECT status,url FROM projects WHERE id=?", (pid,))
+    if not old or old["status"] not in (src,target):
+        raise HTTPException(404, "Проект не найден")
+    if target == "approved":
+        rows = await db.q("SELECT url FROM projects WHERE id!=? AND status IN ('approved','pending')",(pid,))
+        if any(ingest.dup_key(p["url"]) == ingest.dup_key(old["url"]) for p in rows):
+            raise HTTPException(409,"Уже есть активная карточка этого проекта")
+    await db.run("UPDATE projects SET status=? WHERE id=? AND status=?", (target,pid,src))
+    return {"ok":True,"status":target}
 
 
 @router.get("/radar")

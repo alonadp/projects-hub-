@@ -281,7 +281,7 @@ async def ingest(text: str, urls: list[str], source: str) -> dict:
         return {"status": "skip", "reason": "not_project"}
     url, ref_status = await apply_ref(parsed["url"])
     key = url_key(parsed["url"])
-    for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending')"):
+    for p in await db.q("SELECT url FROM projects WHERE status IN ('approved','pending','archived')"):
         if url_key(p["url"]) == key:
             return {"status": "duplicate", "project": parsed}
     tg = (await apply_ref(services.normalize_url(parsed["tg_url"])))[0] if parsed["tg_url"] else ""

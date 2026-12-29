@@ -123,7 +123,11 @@ async def approve_project(pid: int) -> dict | None:
     p = await db.q1("SELECT * FROM projects WHERE id=?", (pid,))
     if not p or p["status"] == "approved":
         return p
+    if p["status"] == "archived":
+        return None
     await db.run("UPDATE projects SET status='approved', created_at=? WHERE id=?", (int(time.time()), pid))
+    if p["category"] in ("author","community"):
+        return p
     await services.add_event("project_added", pid, p["submitted_by"])
     asyncio.create_task(monitor.check_by_id(pid))
     asyncio.create_task(_analyze_quiet(pid))
@@ -1437,7 +1441,7 @@ async def on_admin_post(m: Message):
         pid = res.get("pid")
         if not pid and res["status"] == "duplicate":
             key = ingest.url_key(res["project"]["url"])
-            for r in await db.q("SELECT id, url FROM projects WHERE status IN ('approved','pending')"):
+            for r in await db.q("SELECT id, url FROM projects WHERE status IN ('approved','pending','archived')"):
                 if ingest.url_key(r["url"]) == key:
                     pid = r["id"]
         if pid:

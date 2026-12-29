@@ -86,6 +86,8 @@ async def project_page(request: Request, pid: int):
     p = await services.get_project(pid, 0)
     if not p or p["status"] != "approved":
         raise HTTPException(404)
+    if p["category"] in ("author","community"):
+        return page(request,title=f"{p['name']} | Авторские проекты Radarapps", desc=p["short_desc"],path=f"/p/{pid}",body=f'<h1>{e(p["name"])}</h1><p>Рекомендация автора Radarapps · не проект для заработка</p><p>{e(p["short_desc"])}</p><a class="btn" href="{e(p["url"])}" rel="noopener">Открыть</a>')
     col, label = LEVEL[p["level"]]
     cname = CAT.get(p["category"], ("Другое", ""))[0]
     status = {1: "доступен", 0: "сейчас недоступен"}.get(p["online"], "ещё не проверялся")

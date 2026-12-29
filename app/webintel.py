@@ -707,7 +707,7 @@ async def analyze(pid: int, force: bool = False) -> str:
 
 async def refresh(limit: int = 5) -> int:
     import asyncio
-    rows = await db.q("SELECT id FROM projects WHERE status='approved' AND ext_ts<? ORDER BY ext_ts LIMIT ?",
+    rows = await db.q("SELECT id FROM projects WHERE status='approved' AND category NOT IN ('author','community') AND ext_ts<? ORDER BY ext_ts LIMIT ?",
                       (int(time.time()) - TTL, limit))
     n = 0
     for r in rows:
