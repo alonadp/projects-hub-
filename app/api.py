@@ -813,6 +813,28 @@ async def admin_project_status(pid: int, body: AdminStatusIn, user=Depends(curre
     return {"ok":True,"status":target}
 
 
+@router.get("/promos")
+async def public_promos(q: str = "", user=Depends(current_user)):
+    """Public Mini App feed: local indexed codes only, no post URLs, quotes or channels."""
+    from . import radar
+    q = q.strip()
+    if q:
+        try:
+            query, _, rx = radar.promo_query(q)
+        except ValueError as err:
+            raise HTTPException(400, str(err))
+        rows = await radar.promo_list(1000)
+        rows = [r for r in rows if rx.search(r["service"] or r["context"] or "")]
+    else:
+        query = ""
+        rows = await radar.promo_list()
+    since = int(time.time()) - (14 if q else 7) * 86400
+    return {"query": query, "promos": [
+        {"code": r["code"], "service": r["service"], "last_ts": r["last_ts"]}
+        for r in rows if r["last_ts"] >= since
+    ][:30]}
+
+
 @router.get("/radar")
 async def radar_list(user=Depends(current_user)):
     from . import radar, tgindex
