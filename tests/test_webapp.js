@@ -11,6 +11,15 @@ S.me={id:1,is_admin:true};S.cats=[{key:'tasks',name:'Задания',emoji:'✅'
 S.items=[{id:1,name:'Демо',short_desc:'<>',category:'tasks',up:1,down:0,paid:0,unpaid:0,scam:0,proofs:0,comments:0,favs:0,trust:50,level:'mid',created_at:1}];
 S.live={ts:1700000000,items:[{id:1,name:'Демо',state:'alert',label:'Новые жалобы',signal_ts:1699999990,proof_ts:0,complaints:1,watching:false,signals:[{label:'Проблема',note:'<script>alert(1)</script>',ts:1699999990}]}],pending:[]};
 `,ctx);
+const loading=vm.runInContext('const savedCatalog=S.items; S.items=null; listHtml()',ctx);
+assert(loading.includes('catalog-skeleton'));assert.equal((loading.match(/class="mosaic-card skeleton-card"/g)||[]).length,6);
+assert(!loading.includes('rabbit-'));assert(!loading.includes('data-act="open"'));assert(loading.includes('aria-busy="true"'));
+const retry=vm.runInContext('S.catalogError="Недоступно"; listHtml()',ctx);
+assert(retry.includes('data-act="reloadcatalog"'));assert(!retry.includes('rabbit-'));
+vm.runInContext('S.items=savedCatalog; S.catalogError=null',ctx);
+const wholeApp=fs.readFileSync('webapp/app.js','utf8');
+assert(!wholeApp.includes("await api('/match')"));
+console.log('Loading uses the actual catalogue grid, no rabbit flash or redundant startup wait.');
 const home=vm.runInContext('homeView()',ctx);
 assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'));assert(home.includes('Радар проектов'));assert(home.includes('id="q"'));assert(home.includes('Выплаты не подтверждены'));assert(!home.includes('Мин. вывод: не указан'));assert(home.includes('Без вложений'));
 const live=vm.runInContext('liveView()',ctx);
