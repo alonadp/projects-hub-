@@ -23,6 +23,28 @@ router = APIRouter(prefix="/api")
 
 
 # ───────────── модели ─────────────
+class EditorFacts(BaseModel):
+    # Empty means use the previous automatic/source-backed value. Explicit author
+    # notes never change community votes, proof counts, risk or verification.
+    min_out: str = Field(default="", max_length=120)
+    invest: str = Field(default="", pattern="^(|none|small|required|unknown)$")
+    pay_speed: str = Field(default="", max_length=120)
+    history: str = Field(default="", max_length=160)
+    how: str = Field(default="", max_length=1500)
+    countries: str = Field(default="", max_length=200)
+    checked: str = Field(default="", max_length=1500)
+    payouts: str = Field(default="", max_length=500)
+
+
+def _editor_json(facts: EditorFacts, previous: str = "{}") -> str:
+    try:
+        old = EditorFacts.model_validate_json(previous or "{}").model_dump(exclude_unset=True)
+    except ValueError:
+        old = {}
+    old.update(facts.model_dump(exclude_unset=True))
+    return json.dumps({k: v.strip() for k, v in old.items() if v.strip()}, ensure_ascii=False)
+
+
 class SubmitIn(BaseModel):
     name: str = Field(min_length=2, max_length=40)
     category: str
@@ -30,6 +52,7 @@ class SubmitIn(BaseModel):
     tg_url: str = Field(default="", max_length=300)
     short_desc: str = Field(min_length=5, max_length=120)
     description: str = Field(default="", max_length=1500)
+    editor_facts: EditorFacts | None = None
 
 
 class VoteIn(BaseModel):
@@ -297,6 +320,8 @@ async def submit(body: SubmitIn, user=Depends(current_user)):
     else:
         pid=await db.run("""INSERT INTO projects(name,category,short_desc,description,url,tg_url,submitted_by,status,created_at)
                            VALUES(?,?,?,?,?,?,?,'pending',?)""",(*fields,int(time.time())))
+    if body.editor_facts is not None:
+        await db.run("UPDATE projects SET editor_facts=? WHERE id=?", (_editor_json(body.editor_facts), pid))
     if body.category not in ("author","community"):
         await ingest.save_project_ref(url)
         await approve_project(pid)
@@ -816,7 +841,7 @@ async def admin_edit_project(pid: int, body: SubmitIn, user=Depends(current_user
     _admin(user)
     if body.category not in config.CATEGORY_KEYS | {"author","community"}:
         raise HTTPException(400, "Неизвестная категория")
-    old = await db.q1("SELECT id,url,status,category FROM projects WHERE id=?", (pid,))
+    old = await db.q1("SELECT id,url,status,category,editor_facts FROM projects WHERE id=?", (pid,))
     if not old or old["status"] not in ("approved","archived"):
         raise HTTPException(404, "Проект не найден")
     url, tg = _project_url(body.url), _project_url(body.tg_url, optional=True)
@@ -834,8 +859,8 @@ async def admin_edit_project(pid: int, body: SubmitIn, user=Depends(current_user
     name, short = body.name.strip(), body.short_desc.strip()
     if len(name)<2 or len(short)<5:
         raise HTTPException(400,"Заполни название и описание")
-    await db.run("UPDATE projects SET name=?,category=?,short_desc=?,description=?,url=?,tg_url=? WHERE id=?",
-                 (name,body.category,short,body.description.strip(),url,tg,pid))
+    await db.run("UPDATE projects SET name=?,category=?,short_desc=?,description=?,url=?,tg_url=?,editor_facts=COALESCE(?,editor_facts) WHERE id=?",
+                 (name,body.category,short,body.description.strip(),url,tg,_editor_json(body.editor_facts,old["editor_facts"]) if body.editor_facts is not None else None,pid))
     if body.category not in ("author","community"):
         await ingest.save_project_ref(url)
     return {"ok": True}
