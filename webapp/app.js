@@ -129,6 +129,10 @@ function paymentLabel(p) {
 }
 function investmentLabel(p) {
   const inv = p.terms && p.terms.investment;
+  if (p.editor_facts?.invest) {
+    const label=({none:'Без вложений',small:'Вложения возможны',required:'Нужны вложения',unknown:'Неизвестно'})[p.editor_facts.invest];
+    return label+' (по данным автора)'+(p.editor_facts.invest==='none'&&['mixed','deposit','required'].includes(inv)?'; источники указывают на вложения':'');
+  }
   if (inv === 'mixed' || inv === 'deposit' || inv === 'required') return p.terms.investment_label || 'Условия вложений неясны';
   return ({none:'Без вложений (заявлено)',small:'Вложения возможны',required:'Нужны вложения'})[p.invest] || 'Вложения не указаны';
 }
@@ -526,17 +530,19 @@ const INV = { none: 'Не требуются', small: 'Небольшие', requ
 const GEO = { ua: '🇺🇦 Только Украина', world: '🌍 Украина и другие' };
 const DIFF = { low: 'Низкая', mid: 'Средняя', high: 'Высокая' };
 function passportHtml(p) {
-  const known = p.known_since ? 'Упоминался с ' + p.known_since : 'История неизвестна';
+  const manual=p.editor_facts||{};
+  const known = manual.history || (p.known_since ? 'Упоминался с ' + p.known_since : 'История неизвестна');
   const t = [['Выплаты', paymentLabel(p)], ['Минимальный вывод', p.min_out || 'Не указано'],
     ['Вложения', investmentLabel(p)], ['История проекта', known]];
   if (p.pay_speed) t.push(['Скорость вывода', p.pay_speed]);
-  if (p.geo) t.push(['Страны', GEO[p.geo] || 'Не проверено']);
-  const how = p.site && p.site.how || p.short_desc || 'Не описано';
+  if (manual.countries || p.geo) t.push(['Страны', manual.countries || GEO[p.geo] || 'Не проверено']);
+  const how = manual.how || (p.site && p.site.how) || p.short_desc || 'Не описано';
   return `<section class="box pass"><h3 class="ctitle">Условия проекта</h3>
     <div class="ptiles">${t.map(([k,v])=>`<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('')}</div>
+    ${manual.payouts?'<div class="hint editor-note">О выплатах от автора: '+esc(manual.payouts)+'</div>':''}
     <h3 class="ctitle" style="margin:16px 0 6px">Что надо делать</h3><p class="desc">${esc(how)}</p>
     ${p.checked ? `<details><summary>Что проверено</summary><p class="desc">${esc(p.checked)}</p></details>` : ''}
-    <div class="hint">Условия могут быть заявлениями проекта. Дата упоминания не доказывает непрерывную работу; выплаты не гарантированы.</div></section>`;
+    <div class="hint">${Object.keys(manual).length?"Часть условий указана автором каталога. ":""}Условия могут быть заявлениями проекта. Дата упоминания не доказывает непрерывную работу; выплаты не гарантированы.</div></section>`;
 }
 function shotsHtml(p) {
   const sh = p.shots || [];
@@ -841,6 +847,23 @@ function showSheet(inner) {
   sh.innerHTML = `<div class="sheet-bg" data-act="closesheet"></div><div class="sheet-box">${inner}</div>`;
   if (tg) tg.BackButton.show();
 }
+function editorFactsHtml(p) {
+  const m=p?.editor_facts||{};
+  const input=(key,label,limit,placeholder='')=>`<label class="f"><span>${label}</span><input id="fact_${key}" maxlength="${limit}" placeholder="${esc(placeholder)}" value="${esc(m[key]||'')}"></label>`;
+  const area=(key,label,limit,placeholder='')=>`<label class="f"><span>${label}</span><textarea id="fact_${key}" maxlength="${limit}" placeholder="${esc(placeholder)}">${esc(m[key]||'')}</textarea></label>`;
+  const options=[['','Из данных проекта'],['none','Без вложений'],['small','Вложения возможны'],['required','Нужны вложения'],['unknown','Неизвестно']];
+  return `<section id="editor-facts"><h3 class="ctitle">Условия проекта</h3>
+    <p class="hint">Можно редактировать каждый пункт. Пустое поле оставляет данные из источников. Голоса и скрины участников не изменяются.</p>
+    ${area('payouts','Выплаты: твои сведения',500,'Например, когда и сколько выводила')}
+    ${input('min_out','Минимальный вывод',120,p?.min_out||'Например, 5 USDT')}
+    <label class="f"><span>Вложения</span><select id="fact_invest">${options.map(([k,v])=>`<option value="${k}"${(m.invest||'')===k?' selected':''}>${v}</option>`).join('')}</select></label>
+    ${input('history','История проекта',160,p?.known_since?'Упоминался с '+p.known_since:'Например, работает с мая 2025')}
+    ${input('pay_speed','Скорость вывода',120,p?.pay_speed||'Например, до суток')}
+    ${input('countries','Страны',200,GEO[p?.geo]||'Например, Украина, Польша')}
+    ${area('how','Что надо делать',1500,p?.site?.how||p?.short_desc||'Опиши шаги')}
+    ${area('checked','Что проверено тобой',1500,p?.checked||'Например, регистрация и вывод')}
+    </section>`;
+}
 function openSheet(p=null) {
   const admin=Boolean(S.me?.is_admin), editing=Boolean(p?.id && admin);
   const cats=S.cats.slice();
@@ -852,8 +875,13 @@ function openSheet(p=null) {
     <label class="f"><span>Telegram (необязательно)</span><input id="f_tg" placeholder="@username или t.me/…" value="${esc(p?.tg_url||'')}"></label>
     <label class="f"><span>Коротко, в чём суть</span><input id="f_short" maxlength="120" value="${esc(p?.short_desc||'')}"></label>
     <label class="f"><span>Подробнее</span><textarea id="f_desc" maxlength="1500">${esc(p?.description||'')}</textarea></label>
+    ${admin?editorFactsHtml(p):''}
     <button class="btn main block" data-act="submit" data-id="${editing?Number(p.id):''}">${editing?'Сохранить':'Добавить в каталог'}</button>
     ${editing?adminCardActions(p):''}`);
+  if(admin) {
+    const sync=()=>{const facts=$('#editor-facts');if(facts)facts.hidden=['banks','crypto_cards','author','community'].includes($('#f_cat').value);};
+    $('#f_cat').addEventListener('change',sync);sync();
+  }
 }
 function adminCardActions(p){
   const id=Number(p.id);
@@ -922,6 +950,9 @@ async function submitProject(el) {
   const body = { name: v('#f_name'), category: $('#f_cat').value, url: v('#f_url'), tg_url: v('#f_tg'), short_desc: v('#f_short'), description: v('#f_desc') };
   if (body.name.length < 2 || !body.url || body.short_desc.length < 5) return toast('Заполни название, ссылку и описание');
   const id=Number(el?.dataset.id||0);
+  if(S.me?.is_admin && $('#editor-facts') && !$('#editor-facts').hidden) {
+    body.editor_facts=Object.fromEntries(['payouts','min_out','invest','history','pay_speed','countries','how','checked'].map(key=>[key,v('#fact_'+key)]));
+  }
   if(id){guardAdmin();await api('/admin/projects/'+id,{method:'PATCH',body});closeSheet();await loadTab('catalog');S.fav=null;if(S.pid===id){S.project=await api('/projects/'+id);syncItem(S.project);}render();toast('Изменения сохранены');return;}
   const r = await api('/projects', { method: 'POST', body });
   closeSheet();
