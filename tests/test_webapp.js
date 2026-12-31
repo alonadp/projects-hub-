@@ -87,6 +87,13 @@ console.log('Single full risk check and opaque front-layer mascot in every state
 assert(home.includes('mosaic-grid'));assert(home.includes('Подробнее о'));assert(home.includes('data-act="tilereviews"'));assert(home.includes('data-act="tilefav"'));assert(!home.includes('<>'));
 const entry=fs.readFileSync('webapp/index.html','utf8');
 assert(entry.includes('Не копайся'));assert(entry.includes('Отзывы и обсуждения'));assert(entry.includes('Начать'));assert(entry.includes('rabbit-welcome.webp'));
+assert(!entry.includes('entry-blink') && !style.includes('@keyframes rabbit-listen'));
+assert(entry.includes('class="entry-cat entry-body" src="/rabbit-welcome.webp"'));
+assert(entry.includes('class="entry-cat entry-ears" src="/rabbit-welcome.webp"'));
+assert(style.includes('.entry-body{-webkit-clip-path:inset(17% 0 0 0)'));
+assert(style.includes('clip-path:inset(0 0 82.8% 0);transform-origin:50% 17%'));
+assert(style.includes('.entry-ears{display:none;animation:none!important}'));
+console.log('Onboarding uses complementary clipped regions, not overlapping full poses.');
 console.log('Mosaic cards provide check, discussions and favorites; intro has community copy and start CTA.');
 
 // The onboarding must never block the catalog after an explicit start or a deep link.
@@ -112,8 +119,8 @@ console.log('Welcome: explicit Start, persistence, deep link bypass, replay and 
 const compact=vm.runInContext('catalogFilters(false)',ctx);
 assert(compact.includes('Все категории'));assert(compact.includes('Без вложений'));assert(compact.includes('Новые'));
 for(const removed of ['Есть пруфы','Есть отзывы о выплатах','Быстрый вывод','Доступно в Украине','По доверию']) assert(!compact.includes(removed));
-assert(entry.includes('rabbit-blink.webp'));assert(fs.existsSync('webapp/rabbit-blink.webp'));
-console.log('Compact filters and real blink asset present.');
+assert(!entry.includes('rabbit-blink.webp'));
+console.log('Compact filters and single-pose ear animation present.');
 
 
 const gallery=vm.runInContext('listHtml()',ctx);
@@ -173,7 +180,16 @@ console.log('Public chat section is separate, admin adds chats, earnings list st
 assert(style.includes('--accent:#87B5D6'));
 assert(style.includes('--accent-rgb:135,181,214'));
 assert(!/#c6f500|#a9d300|#c[89]f26b|184,255,60/i.test(style));
-assert(entry.includes('style.css?v=51'));assert(entry.includes('app.js?v=56'));
+assert(entry.includes('style.css?v=52'));assert(entry.includes('app.js?v=57'));
 assert(style.includes('--bad:#ff6b5e'));
 assert(style.includes('.cat-radar:not(.rabbit-risk) img{filter:hue-rotate(128deg) saturate(.58)}'));
 console.log('Steel-blue brand palette, refreshed CSS cache and independent risk colors.');
+
+// One editable field per condition; author notes do not pretend to be community payout proof.
+const facts=vm.runInContext(`editorFactsHtml({editor_facts:{how:'<script>',min_out:'5 USDT',invest:'none'}})`,ctx);
+for(const key of ['payouts','min_out','invest','history','pay_speed','countries','how','checked'])assert(facts.includes('id="fact_'+key+'"'));
+assert(facts.includes('&lt;script&gt;'));assert(!facts.includes('<script>'));assert(facts.includes('value="5 USDT"'));
+const passport=vm.runInContext(`passportHtml({paid:0,proofs:0,unpaid:0,scam:0,min_out:'5 USDT',invest:'none',editor_facts:{payouts:'Вывела 10 USDT',history:'С мая',how:'Выполнить задания',countries:'Украина и Польша',invest:'none'},checked:'Вывод проверен'})`,ctx);
+for(const label of ['Выплаты не подтверждены','Вывела 10 USDT','5 USDT','С мая','Выполнить задания','Украина и Польша','Вывод проверен','по данным автора'])assert(passport.includes(label),label);
+assert(vm.runInContext(`investmentLabel({editor_facts:{invest:'none'},terms:{investment:'deposit'}})`,ctx).includes('источники указывают на вложения'));
+console.log('Manual fields are escaped and remain distinct from proof and risk signals.');

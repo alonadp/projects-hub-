@@ -90,6 +90,40 @@ class AdminProjects(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.q(20,"GET",f"/api/projects/{pid}"))["url"],body["url"])
         await self.q(10,"PATCH",f"/api/admin/projects/{pid}",{**body,"url":"https://t.me/another_bot"},400)
 
+    async def test_owner_can_edit_all_passport_fields_without_changing_evidence(self):
+        pid=self.pid
+        await self.q(20,"POST",f"/api/projects/{pid}/comments",{"text":"Отзыв участника"})
+        await self.q(20,"POST",f"/api/projects/{pid}/verdict",{"verdict":"paid"})
+        before=await self.q(20,"GET",f"/api/projects/{pid}")
+        facts={"payouts":"Автор вывела 3 USDT","min_out":"5 USDT","invest":"none",
+               "history":"С мая 2025","pay_speed":"до суток","countries":"Украина и Польша",
+               "how":"Выполнить задания","checked":"Регистрация проверена"}
+        update={**self.body,"editor_facts":facts}
+        await self.q(20,"PATCH",f"/api/admin/projects/{pid}",update,403)
+        await self.q(10,"PATCH",f"/api/admin/projects/{pid}",update)
+        after=await self.q(20,"GET",f"/api/projects/{pid}")
+        self.assertEqual(after["editor_facts"],facts)
+        for k in ("url","paid","unpaid","scam","proofs","comments","verified","risk"):
+            self.assertEqual(after[k],before[k])
+        self.assertEqual(after["min_out"],"5 USDT")
+        self.assertEqual(after["invest"],"none")
+        self.assertEqual(after["pay_speed"],"до суток")
+        self.assertEqual(after["checked"],"Регистрация проверена")
+        # An older client or automatic scan must not erase manual corrections.
+        await self.q(10,"PATCH",f"/api/admin/projects/{pid}",{**self.body,"name":"Renamed"})
+        await db.run("UPDATE projects SET site_info=? WHERE id=?", ('{"how":"Автоматический текст","min_withdrawal":{"amount":50,"currency":"USDT"}}',pid))
+        self.assertEqual((await self.q(20,"GET",f"/api/projects/{pid}"))["min_out"],"5 USDT")
+        self.assertEqual((await self.q(20,"GET",f"/api/projects/{pid}"))["editor_facts"],facts)
+        # Clearing only one field restores its source fallback; other notes survive.
+        await self.q(10,"PATCH",f"/api/admin/projects/{pid}",{**self.body,"editor_facts":{"min_out":""}})
+        restored=await self.q(20,"GET",f"/api/projects/{pid}")
+        self.assertNotIn("min_out",restored["editor_facts"])
+        self.assertEqual(restored["min_out"],"50 USDT")
+        self.assertEqual(restored["editor_facts"]["how"],facts["how"])
+        # Owner may enter facts before publication.
+        result=await self.q(10,"POST","/api/projects",{**self.body,"url":"https://t.me/new_card_bot","editor_facts":facts})
+        self.assertEqual((await self.q(20,"GET",f"/api/projects/{result['id']}"))["editor_facts"],facts)
+
     async def test_author_projects_migration_and_isolation(self):
         original=await db.run("INSERT INTO projects(name,category,short_desc,url,status,created_at) VALUES('negadaibot','bots','Some data','https://t.me/NeGaDaiBot?start=owner','approved',0)")
         await db.close(); await db.init()
