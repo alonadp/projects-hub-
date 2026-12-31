@@ -11,6 +11,15 @@ CREATE TABLE IF NOT EXISTS users(
   is_banned INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
+-- Only the configured support destination and rate-limit timestamps are stored.
+CREATE TABLE IF NOT EXISTS support_chat(
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1), chat_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS suggestion_attempts(
+  user_id INTEGER NOT NULL, ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_suggestion_attempts ON suggestion_attempts(user_id,ts);
+CREATE INDEX IF NOT EXISTS idx_suggestion_attempts_ts ON suggestion_attempts(ts);
 CREATE TABLE IF NOT EXISTS projects(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,

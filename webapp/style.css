@@ -643,3 +643,21 @@ img[src="/rabbit-welcome.webp"]{--rabbit-matte:url("data:image/svg+xml,%3Csvg xm
 
 /* Steel-blue rim lighting retains the original rabbit art and warning-red state. */
 .brand-scout .brandcat,.entry-cat,.cat-radar:not(.rabbit-risk) img{filter:hue-rotate(128deg) saturate(.58)}
+
+/* Compact catalogue controls and a dedicated crypto-card shortcut. */
+.catalog-shortcuts{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin:2px 0 6px}
+.catalog-crypto{display:inline-flex;align-items:center;gap:8px;justify-content:center;border:1px solid var(--line);background:var(--s1);color:var(--txt);font-size:14px;font-weight:700;border-radius:12px;min-height:40px;max-width:100%}
+.catalog-crypto svg{color:var(--accent);flex:none}
+.catalog-crypto.on{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.catalog-crypto.on svg{color:var(--bg)}
+.catalog-mini-link,.catalog-suggestion button{color:var(--accent);font-size:13px;font-weight:600;padding:8px 2px}
+.catalog-suggestion{display:flex;justify-content:flex-end;margin:0 0 7px}
+.catalog-suggestion button{display:flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:10px;letter-spacing:0;text-transform:none}
+.sos-lead{color:var(--mut);font-size:13px;line-height:1.5;margin:0 0 14px}
+.sos-steps{counter-reset:sos;list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.sos-steps li{counter-increment:sos;display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;padding:13px;border:1px solid var(--line);border-radius:13px;background:var(--s1)}
+.sos-steps li:before{content:counter(sos);font-size:14px;font-weight:700;display:grid;place-items:center;width:28px;height:28px;color:var(--accent);background:var(--s2);border-radius:8px}
+.sos-steps b{font-size:15px;line-height:1.35}
+.sos-steps p,.sos-warning p{font-size:14px;line-height:1.55;margin:5px 0 0;color:var(--txt)}
+.sos-warning{border-left:3px solid var(--bad);border-radius:10px;background:var(--s1);padding:12px;margin:14px 0}
+.sos-warning b{color:var(--bad);font-size:14px}
