@@ -124,11 +124,13 @@ assert(gallery.includes('🎯'));
 assert(!entry.includes('id="radar-scene"'));
 vm.runInContext("S.items.push({id:2,name:'Second',category:'games',created_at:2}); S.items.push({id:3,name:'Third',category:'banks',created_at:3})",ctx);
 const more=vm.runInContext('listHtml()',ctx);
-for(const id of [1,2,3]) {
+for(const id of [1,2]) {
   assert(more.includes('data-act="open" data-id="'+id+'"'));
   assert(more.includes('/api/projects/'+id+'/art'));
 }
-assert(more.includes('🏦'));
+assert(!more.includes('🏦'));assert(vm.runInContext('catalogTabs()',ctx).includes('Банки'));
+vm.runInContext("S.catalogKind='banks'",ctx);assert(vm.runInContext('listHtml()',ctx).includes('🏦'));
+vm.runInContext("S.catalogKind='projects'",ctx);
 assert(more.includes('🕹️'));
 console.log('All actual projects form the actionable gallery; public artwork and category fallback render.');
 vm.runInContext(`S.authorProjects=[{id:99,name:'Не гадай',category:'author',short_desc:'Бот с предсказаниями',url:'https://t.me/negadaibot'}];S.me.is_admin=true`,ctx);
@@ -136,20 +138,25 @@ const adminHome=vm.runInContext('homeView()',ctx);
 assert(adminHome.includes('adminmenu'));assert(!adminHome.includes('Добавить проект'));assert(!adminHome.includes('Архив'));
 assert(!adminHome.includes('Мои проекты'));assert(!adminHome.includes('От автора Radarapps'));assert(!adminHome.includes('Не гадай'));
 assert(!vm.runInContext('listHtml()',ctx).includes('Не гадай'));
-assert(adminHome.includes('data-act="suggestproject"'));assert(adminHome.includes('data-act="cryptocards"'));
-assert(vm.runInContext('CATALOG_GROUPS.length',ctx)===7);
-vm.runInContext("S.items.push({id:4,name:'Card',category:'crypto_cards',created_at:4},{id:5,name:'Traffic',category:'traffic',created_at:5},{id:6,name:'Mining',category:'mining',created_at:6});S.cat='crypto_cards'",ctx);
+assert(adminHome.includes('data-act="suggestproject"'));assert(adminHome.includes('class="btn catalog-propose block"'));assert(adminHome.includes('data-key="crypto_cards"'));assert(adminHome.indexOf('catalog-propose')<adminHome.indexOf('id="q"'));
+assert(vm.runInContext('CATALOG_GROUPS.length',ctx)===6);
+vm.runInContext("S.items.push({id:4,name:'Card',category:'crypto_cards',created_at:4},{id:5,name:'Traffic',category:'traffic',created_at:5},{id:6,name:'Mining',category:'mining',created_at:6});S.catalogKind='crypto_cards'",ctx);
 assert.deepEqual(Array.from(vm.runInContext('filtered().map(p=>p.id)',ctx)),[4]);
-vm.runInContext("S.cat='passive'",ctx);
+assert(!vm.runInContext('catalogFilters(false)',ctx).includes('Без вложений'));assert(!vm.runInContext('listHtml()',ctx).includes('Выплаты не подтверждены'));
+vm.runInContext("S.catalogKind='projects';S.cat='passive'",ctx);
 assert.deepEqual(Array.from(vm.runInContext('filtered().map(p=>p.id)',ctx)),[6,5]);
 vm.runInContext("S.cat='all';S.profile={votes:0,verdicts:0,comments:0,proofs:0,my_projects:[]}",ctx);
-assert(vm.runInContext('profileView()',ctx).includes('adminmanagement'));
+assert(vm.runInContext('profileView()',ctx).includes('adminmanagement'));assert(vm.runInContext('profileView()',ctx).includes('adminusers'));
+const projectActions=vm.runInContext('adminCardActions(S.items[0])',ctx);assert(projectActions.includes('adminhide'));assert(projectActions.includes('admindelete'));
+const users=vm.runInContext("adminUsersHtml({total:51,matched:51,items:[{id:20,first_name:'<script>',username:'demo',created_at:1000}],offset:0,has_more:true},'')",ctx);
+assert(users.includes('Всего: 51'));assert(users.includes('@demo'));assert(users.includes('&lt;script&gt;'));assert(!users.includes('<script>'));assert(users.includes('Далее'));
+
 const sos=vm.runInContext('sosHtml()',ctx);
 assert(sos.includes('TXID'));assert(sos.includes('своей страны'));assert(sos.includes('гарантированный возврат'));assert(!sos.includes('gov.ua'));assert.equal((sos.match(/<li>/g)||[]).length,6);
 
 vm.runInContext('S.me.is_admin=false',ctx);
 const publicHome=vm.runInContext('homeView()',ctx);
-assert(!publicHome.includes('adminmenu'));assert(!publicHome.includes('adminarchive'));assert(!publicHome.includes('Не гадай'));assert(publicHome.includes('Предложить проект'));assert(!vm.runInContext('profileView()',ctx).includes('adminmanagement'));
+assert(!publicHome.includes('adminmenu'));assert(!publicHome.includes('adminarchive'));assert(!publicHome.includes('Не гадай'));assert(publicHome.includes('Предложить проект'));assert(!vm.runInContext('profileView()',ctx).includes('adminmanagement'));assert(!vm.runInContext('profileView()',ctx).includes('adminusers'));assert.equal(vm.runInContext('adminCardActions(S.items[0])',ctx),'');
 for (const state of ['scan','done','unknown','risk','loading','empty','idle']) {
   assert(fs.existsSync('webapp/rabbit-'+state+'.webp'));assert(vm.runInContext('radarRabbit("'+state+'")',ctx).includes('/rabbit-'+state+'.webp'));
 }
@@ -166,7 +173,7 @@ console.log('Public chat section is separate, admin adds chats, earnings list st
 assert(style.includes('--accent:#87B5D6'));
 assert(style.includes('--accent-rgb:135,181,214'));
 assert(!/#c6f500|#a9d300|#c[89]f26b|184,255,60/i.test(style));
-assert(entry.includes('style.css?v=50'));assert(entry.includes('app.js?v=55'));
+assert(entry.includes('style.css?v=51'));assert(entry.includes('app.js?v=56'));
 assert(style.includes('--bad:#ff6b5e'));
 assert(style.includes('.cat-radar:not(.rabbit-risk) img{filter:hue-rotate(128deg) saturate(.58)}'));
 console.log('Steel-blue brand palette, refreshed CSS cache and independent risk colors.');

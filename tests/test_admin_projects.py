@@ -161,3 +161,61 @@ class AdminProjects(unittest.IsolatedAsyncioTestCase):
         member.return_value=SimpleNamespace(status="creator")
         await cmd_supportchat(m)
         self.assertEqual((await db.q1("SELECT chat_id FROM support_chat"))["chat_id"],-10012345)
+
+    async def test_permanent_delete_is_confirmed_admin_only_and_scoped(self):
+        pid=self.pid
+        other=(await self.q(10,'POST','/api/projects',{**self.body,'name':'Другой','url':'https://t.me/another_bot'}))['id']
+        await self.q(20,'POST',f'/api/projects/{pid}/comments',{'text':'Удаляемый отзыв'})
+        await self.q(10,'POST',f'/api/projects/{other}/comments',{'text':'Сохраняемый отзыв'})
+        cid=(await db.q1('SELECT id FROM comments WHERE project_id=?',(pid,)))['id']
+        await db.run('INSERT INTO comment_likes(comment_id,user_id) VALUES(?,?)',(cid,10))
+        await db.run('INSERT INTO favorites(project_id,user_id) VALUES(?,?)',(pid,20))
+        await db.run('INSERT INTO votes(project_id,user_id,value) VALUES(?,?,?)',(pid,20,1))
+        await db.run("INSERT INTO payments(user_id,kind,project_id,stars,status,ts) VALUES(?, 'feature7', ?, 300, 'paid', 1)",(20,pid))
+        await db.run("INSERT INTO notion_review(project_id) VALUES(?)",(pid,))
+        rid=await db.run("INSERT INTO proofs(project_id,user_id,file,created_at,status) VALUES(?,20,'tmp',1,'approved')",(pid,))
+        sid=await db.run("INSERT INTO project_shots(project_id,file,created_at) VALUES(?,'',1)",(pid,))
+        await db.run('UPDATE proofs SET file=? WHERE id=?',(f'{rid}.jpg',rid))
+        await db.run('UPDATE project_shots SET file=? WHERE id=?',(f'{sid}.jpg',sid))
+        proofdir=os.path.join(self.dir.name,'proofs');shotdir=os.path.join(self.dir.name,'shots')
+        os.mkdir(proofdir);os.mkdir(shotdir)
+        for directory,fid in [(proofdir,rid),(shotdir,sid)]:
+            with open(os.path.join(directory,f'{fid}.jpg'),'wb') as f:f.write(b'test')
+        confirmation={'confirm_name':self.body['name']}
+        await self.q(20,'DELETE',f'/api/admin/projects/{pid}',confirmation,403)
+        await self.q(10,'DELETE',f'/api/admin/projects/{pid}',{'confirm_name':'wrong'},409)
+        await db.run('UPDATE projects SET featured_until=? WHERE id=?',(int(time.time())+86400,pid))
+        await self.q(10,'DELETE',f'/api/admin/projects/{pid}',confirmation,409)
+        await db.run('UPDATE projects SET featured_until=0,verify_requested=1 WHERE id=?',(pid,))
+        await self.q(10,'DELETE',f'/api/admin/projects/{pid}',confirmation,409)
+        await db.run('UPDATE projects SET verify_requested=0 WHERE id=?',(pid,))
+        await self.q(10,'POST',f'/api/admin/projects/{pid}/status',{'action':'archive'})
+        with patch('app.api.PROOF_DIR',proofdir),patch('app.api.SHOT_DIR',shotdir):
+            await self.q(20,'GET',f'/api/proofs/{rid}/img',status=404)
+            await self.q(10,'DELETE',f'/api/admin/projects/{pid}',confirmation)
+            self.assertFalse(os.path.exists(os.path.join(proofdir,f'{rid}.jpg')))
+            self.assertFalse(os.path.exists(os.path.join(shotdir,f'{sid}.jpg')))
+        await self.q(20,'GET',f'/api/projects/{pid}',status=404)
+        self.assertEqual((await self.q(10,'GET','/api/admin/projects/archived'))['items'],[])
+        self.assertEqual((await self.q(20,'GET',f'/api/projects/{other}'))['comments'],1)
+        for table in ['comments','favorites','votes','proofs','project_shots','notion_review']:
+            self.assertIsNone(await db.q1(f'SELECT 1 FROM {table} WHERE project_id=?',(pid,)),table)
+        self.assertIsNone(await db.q1('SELECT 1 FROM comment_likes WHERE comment_id=?',(cid,)))
+        self.assertIsNotNone(await db.q1('SELECT 1 FROM payments WHERE project_id=?',(pid,)))
+        self.assertNotEqual((await self.q(10,'POST','/api/projects',self.body))['id'],pid)
+        from app.bot import pre_checkout
+        checkout=SimpleNamespace(invoice_payload=f'feature7:{pid}',answer=AsyncMock())
+        await pre_checkout(checkout)
+        self.assertFalse(checkout.answer.await_args.kwargs['ok'])
+
+    async def test_admin_user_list_is_private_searchable_paginated(self):
+        await self.q(20,'GET','/api/admin/users',status=403)
+        await self.q(30,'GET','/api/me')
+        r=await self.q(10,'GET','/api/admin/users?limit=1')
+        self.assertEqual(r['total'],3);self.assertTrue(r['has_more']);self.assertEqual(len(r['items']),1)
+        self.assertEqual(set(r['items'][0]),{'id','username','first_name','created_at'})
+        next_page=await self.q(10,'GET','/api/admin/users?offset=1&limit=1')
+        self.assertNotEqual(r['items'][0]['id'],next_page['items'][0]['id'])
+        r=await self.q(10,'GET','/api/admin/users?q=%40dev20')
+        self.assertEqual(r['matched'],1);self.assertEqual(r['items'][0]['id'],20)
+        self.assertEqual((await self.q(10,'GET','/api/admin/users?q=%25'))['matched'],0)
