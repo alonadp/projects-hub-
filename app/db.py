@@ -197,7 +197,7 @@ MIGRATIONS = {
                  ("site_ts", "INTEGER NOT NULL DEFAULT 0"), ("ext_info", "TEXT NOT NULL DEFAULT ''"),
                  ("ext_ts", "INTEGER NOT NULL DEFAULT 0"), ("scan_ts", "INTEGER NOT NULL DEFAULT 0"),
                  ("bl_info", "TEXT NOT NULL DEFAULT ''"),
-                 ("geo", "TEXT NOT NULL DEFAULT ''")],          # '' не проверено | ua | world (Украина и другие)
+                 ("geo", "TEXT NOT NULL DEFAULT ''"), ("editor_facts", "TEXT NOT NULL DEFAULT '{}'")],          # '' не проверено | ua | world (Украина и другие)
     "notion_review": [("kind", "TEXT NOT NULL DEFAULT 'ready'")],
     "proofs": [("sha", "TEXT NOT NULL DEFAULT ''"), ("kind", "TEXT NOT NULL DEFAULT 'payout'")],
 }

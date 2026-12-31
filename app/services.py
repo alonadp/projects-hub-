@@ -105,7 +105,17 @@ def enrich(r: dict, uid: int) -> dict:
                 dates.append(d)
         except (ValueError, TypeError, OSError, OverflowError):
             pass
+    try:
+        manual = json.loads(r.get("editor_facts") or "{}")
+    except (ValueError, TypeError):
+        manual = {}
+    if not isinstance(manual, dict):
+        manual = {}
+    manual = {k:v for k,v in manual.items() if k in {
+        "min_out","invest","pay_speed","history","how","countries","checked","payouts"
+    } and isinstance(v,str) and v}
     return {
+        "editor_facts": manual,
         "known_since": min(dates) if dates else "",
         "site": site, "ext": ext, "terms": conditions, "blocklist": bl if bl and bl.get("hit") else None,
         "risk": rk, "domain_created": r["domain_created"],
@@ -123,8 +133,8 @@ def enrich(r: dict, uid: int) -> dict:
         "trust": score, "level": level, "flag": flag,
         "mine": r["submitted_by"] == uid,
         "verified": bool(r["verified"]), "proofs": r["proofs"],
-        "min_out": r["min_out"] or _auto_facts(r, site, conditions).get("min_out", ""), "invest": r["invest"] or _auto_facts(r, site, conditions).get("invest", ""), "difficulty": r["difficulty"], "pay_speed": r["pay_speed"],
-        "checked": r["checked"], "checked_at": r["checked_at"], "geo": r["geo"],
+        "min_out": manual.get("min_out") or r["min_out"] or _auto_facts(r, site, conditions).get("min_out", ""), "invest": manual.get("invest") or r["invest"] or _auto_facts(r, site, conditions).get("invest", ""), "difficulty": r["difficulty"], "pay_speed": manual.get("pay_speed") or r["pay_speed"],
+        "checked": manual.get("checked") or r["checked"], "checked_at": r["checked_at"], "geo": r["geo"],
         "featured": r["featured_until"] > now, "featured_until": r["featured_until"],
         "has_owner": bool(r["owner_id"]), "is_owner": bool(r["owner_id"]) and r["owner_id"] == uid,
     }
