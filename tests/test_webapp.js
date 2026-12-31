@@ -79,7 +79,9 @@ for (const state of ['idle','scan','done','unknown','risk','loading','empty']) {
 }
 const style=fs.readFileSync('webapp/style.css','utf8');
 for (const name of ['idle','scan','done','unknown','risk','loading','empty','welcome','blink'])
-  assert(style.includes('img[src="/rabbit-'+name+'.webp"]{clip-path:polygon('));
+  assert(style.includes('img[src="/rabbit-'+name+'.webp"]{--rabbit-matte:url("data:image/svg+xml,'));
+assert(style.includes('-webkit-mask-image:var(--rabbit-matte)'));
+assert(!/img\[src=\"\/rabbit-[a-z]+\.webp\"\]\{clip-path:polygon/.test(style));
 console.log('Single full risk check and opaque front-layer mascot in every state.');
 
 assert(home.includes('mosaic-grid'));assert(home.includes('Подробнее о'));assert(home.includes('data-act="tilereviews"'));assert(home.includes('data-act="tilefav"'));assert(!home.includes('<>'));
@@ -154,7 +156,7 @@ console.log('Public chat section is separate, admin adds chats, earnings list st
 assert(style.includes('--accent:#87B5D6'));
 assert(style.includes('--accent-rgb:135,181,214'));
 assert(!/#c6f500|#a9d300|#c[89]f26b|184,255,60/i.test(style));
-assert(entry.includes('style.css?v=48'));
+assert(entry.includes('style.css?v=49'));
 assert(style.includes('--bad:#ff6b5e'));
 assert(style.includes('.cat-radar:not(.rabbit-risk) img{filter:hue-rotate(128deg) saturate(.58)}'));
 console.log('Steel-blue brand palette, refreshed CSS cache and independent risk colors.');
