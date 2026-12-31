@@ -4,6 +4,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
 import httpx
 
 os.environ["BOT_TOKEN"] = ""
@@ -118,3 +119,45 @@ class AdminProjects(unittest.IsolatedAsyncioTestCase):
         await self.q(10,"PATCH",f"/api/admin/projects/{cid}",{**body,"url":"https://t.me/example_games_new"})
         p=await self.q(20,"GET","/api/projects")
         self.assertEqual(p["community_chats"][0]["url"],"https://t.me/example_games_new")
+
+    async def test_suggestion_only_private_chat_and_rate_limit(self):
+        body={"url":"https://t.me/suggested_bot?start=someone","name":"Demo <b>","note":"Test"}
+        fake=SimpleNamespace(send_message=AsyncMock(),get_chat=AsyncMock(return_value=SimpleNamespace(type="supergroup",username=None)))
+        with patch("app.api.bot",fake):
+            self.assertFalse((await self.q(20,"GET","/api/me"))["support_ready"])
+            await self.q(20,"POST","/api/suggestions",body,503)
+            await db.run("INSERT INTO support_chat(singleton,chat_id) VALUES(1,-10012345)")
+            self.assertTrue((await self.q(20,"GET","/api/me"))["support_ready"])
+            await self.q(20,"POST","/api/suggestions",{**body,"url":"https://user:pass@example.com"},400)
+            for _ in range(3):
+                await self.q(20,"POST","/api/suggestions",body)
+            await self.q(20,"POST","/api/suggestions",body,429)
+            self.assertEqual(fake.send_message.await_count,3)
+            args,kw=fake.send_message.await_args
+            self.assertEqual(args[0],-10012345)
+            self.assertIn(body["url"],args[1]);self.assertIn("Demo <b>",args[1]);self.assertIsNone(kw["parse_mode"])
+            self.assertTrue(kw["disable_web_page_preview"])
+            self.assertEqual([p["id"] for p in (await self.q(20,"GET","/api/projects"))["items"]],[self.pid])
+            fake.get_chat.return_value=SimpleNamespace(type="supergroup",username="public_group")
+            await self.q(10,"POST","/api/suggestions",body,503)
+            self.assertEqual(fake.send_message.await_count,3)
+            fake.get_chat.return_value=SimpleNamespace(type="supergroup",username=None)
+            fake.send_message.side_effect=RuntimeError("unavailable")
+            await self.q(10,"POST","/api/suggestions",body,503)
+
+    async def test_supportchat_command_requires_owner_and_private_group_admin(self):
+        from app.bot import cmd_supportchat
+        reply=AsyncMock()
+        member=AsyncMock(return_value=SimpleNamespace(status="administrator"))
+        m=SimpleNamespace(from_user=SimpleNamespace(id=20),chat=SimpleNamespace(type="supergroup",username=None,id=-10012345),bot=SimpleNamespace(get_chat_member=member),answer=reply)
+        await cmd_supportchat(m)
+        self.assertIsNone(await db.q1("SELECT * FROM support_chat"));reply.assert_not_awaited()
+        m.from_user.id=10;m.chat.username="public_group"
+        await cmd_supportchat(m)
+        self.assertIsNone(await db.q1("SELECT * FROM support_chat"))
+        m.chat.username=None;member.return_value=SimpleNamespace(status="member")
+        await cmd_supportchat(m)
+        self.assertIsNone(await db.q1("SELECT * FROM support_chat"))
+        member.return_value=SimpleNamespace(status="creator")
+        await cmd_supportchat(m)
+        self.assertEqual((await db.q1("SELECT chat_id FROM support_chat"))["chat_id"],-10012345)
