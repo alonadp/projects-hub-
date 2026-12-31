@@ -161,6 +161,26 @@ CREATE TABLE IF NOT EXISTS payments(
   status TEXT NOT NULL DEFAULT 'paid',           -- paid | refunded
   ts INTEGER NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS cleanup_deleted_project
+AFTER DELETE ON projects
+BEGIN
+  DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE project_id=OLD.id);
+  DELETE FROM comments WHERE project_id=OLD.id;
+  DELETE FROM checks WHERE project_id=OLD.id;
+  DELETE FROM votes WHERE project_id=OLD.id;
+  DELETE FROM verdicts WHERE project_id=OLD.id;
+  DELETE FROM favorites WHERE project_id=OLD.id;
+  DELETE FROM events WHERE project_id=OLD.id;
+  DELETE FROM hits WHERE project_id=OLD.id;
+  DELETE FROM proofs WHERE project_id=OLD.id;
+  DELETE FROM project_signals WHERE project_id=OLD.id;
+  DELETE FROM live_watch WHERE project_id=OLD.id;
+  DELETE FROM claims WHERE project_id=OLD.id;
+  DELETE FROM earnings WHERE project_id=OLD.id;
+  DELETE FROM scans WHERE project_id=OLD.id;
+  DELETE FROM project_shots WHERE project_id=OLD.id;
+  DELETE FROM radar_pid WHERE pid=OLD.id;
+END;
 """
 
 MIGRATIONS = {

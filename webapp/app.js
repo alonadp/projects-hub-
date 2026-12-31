@@ -14,7 +14,7 @@ const hap = () => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOcc
 
 const S = {
   tab: 'catalog', me: null, cats: [],
-  section: null, cat: 'all', sort: 'new', q: '', flt: {},
+  section: null, catalogKind:'projects', cat: 'all', sort: 'new', q: '', flt: {},
   items: null, catalogError: null, supportReady: false, authorProjects: [], communityChats: [], fav: null, feed: null, board: null, boardTab: 'projects',
   deals: {}, dealSection: 'vibe', dealsEnabled: false, promoList: null, promoQuery: '', promoSearch: null,
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
@@ -184,21 +184,32 @@ const CATALOG_GROUPS = [
   ['tasks','Задания и боты',['tasks','bots']],
   ['passive','Пассивный доход',['sms','traffic','mining']],
   ['airdrop','Дропы',['airdrop']],
-  ['banks','Банки',['banks']],
   ['other','Другое',['other']],
 ];
 function categoryMatch(category, group) {
   if(group==='all')return true;
-  if(group==='crypto_cards')return category==='crypto_cards';
   return CATALOG_GROUPS.find(([key])=>key===group)?.[2]?.includes(category) || false;
+}
+function catalogKinds(){
+  const rows=[['projects','Проекты','t_catalog'],['crypto_cards','Криптокарты','crypto_cards']];
+  if((S.items||[]).some(p=>p.category==='banks'))rows.push(['banks','Банки','banks']);
+  return rows;
+}
+function kindMatch(category,kind=S.catalogKind){
+  return kind==='projects'?!['crypto_cards','banks','author','community'].includes(category):category===kind;
+}
+function catalogTitle(){return catalogKinds().find(([key])=>key===S.catalogKind)?.[1]||'Проекты';}
+function catalogTabs(){
+  return `<div class="catalog-sections" role="group" aria-label="Раздел каталога">${catalogKinds().map(([key,label,icon])=>`<button class="catalog-section ${S.catalogKind===key?'on':''}" data-act="catalogkind" data-key="${key}" aria-pressed="${S.catalogKind===key}">${ic(icon,19)}<span>${label}</span></button>`).join('')}</div>`;
 }
 function filtered() {
   const q = S.q.trim().toLowerCase();
   const tile = TILES.find(t => t.key === S.section);
   return (S.items || [])
+    .filter(p => kindMatch(p.category))
     .filter(p => !tile || tile.test(p))
-    .filter(p => categoryMatch(p.category,S.cat))
-    .filter(p => !S.flt.none || (p.invest === 'none' && !['mixed','deposit','required'].includes(p.terms && p.terms.investment)))
+    .filter(p => S.catalogKind!=='projects'||categoryMatch(p.category,S.cat))
+    .filter(p => S.catalogKind!=='projects'||!S.flt.none || (p.invest === 'none' && !['mixed','deposit','required'].includes(p.terms && p.terms.investment)))
     .filter(p => !q || [p.name,p.short_desc,p.description,p.url].some(x => String(x || '').toLowerCase().includes(q)))
     .sort(sorters[S.sort] || sorters.new);
 }
@@ -221,6 +232,7 @@ function projectArt(p, small=false) {
 function mosaicCard(p, index=0) {
   const id = Number(p.id), cat = S.cats.find(c=>c.key === p.category);
   const label = cat ? cat.name : 'Проект';
+  const financial=['crypto_cards','banks'].includes(p.category);
   const warning = Boolean(p.flag || p.scam || p.unpaid || (p.risk && p.risk.level === 'high'));
   return `<article class="mosaic-card" style="--tile-color:${color(p.name)};--tile-i:${Math.min(index,9)}" data-act="open" data-id="${id}">
     <div class="mosaic-top">${projectArt(p)}
@@ -229,8 +241,8 @@ function mosaicCard(p, index=0) {
     </div>
     <button class="mosaic-name" data-act="open" data-id="${id}">${esc(p.name)} ${vbadge(p,12)}</button>
     <div class="mosaic-cat">${esc(label)} ${dotHtml(p)}</div>
-    <div class="mosaic-info"><div class="mosaic-pay ${warning?'warn':p.proofs?'confirmed':''}">${esc(warning?'Есть сигналы риска':p.proofs?'Скрины выплат · '+p.proofs:p.paid?'Отзывы о выплатах · '+p.paid:'Выплаты не подтверждены')}</div>
-      ${p.min_out || p.invest==='none'?`<div class="mosaic-terms">${p.invest==='none'&&!['mixed','required','deposit'].includes(p.terms&&p.terms.investment)?'Без вложений · ':''}${p.min_out?'Мин. вывод: '+esc(p.min_out):'заявлено'}</div>`:''}</div>
+    <div class="mosaic-info"><div class="mosaic-pay ${warning?'warn':p.proofs?'confirmed':''}">${esc(warning?'Есть сигналы риска':financial?(p.short_desc||'Условия и отзывы'):p.proofs?'Скрины выплат · '+p.proofs:p.paid?'Отзывы о выплатах · '+p.paid:'Выплаты не подтверждены')}</div>
+      ${!financial&&(p.min_out || p.invest==='none')?`<div class="mosaic-terms">${p.invest==='none'&&!['mixed','required','deposit'].includes(p.terms&&p.terms.investment)?'Без вложений · ':''}${p.min_out?'Мин. вывод: '+esc(p.min_out):'заявлено'}</div>`:''}</div>
     <div class="mosaic-actions"><button data-act="open" data-id="${id}" aria-label="Подробнее о ${esc(p.name)}">Подробнее ${ic('out',13)}</button><button data-act="tilereviews" data-id="${id}" aria-label="Обсуждение ${esc(p.name)}">${ic('chat',13)} Отзывы <small>${p.comments || 0}</small></button></div>
   </article>`;
 }
@@ -267,22 +279,24 @@ async function sendSuggestion(el){
   }finally{el.disabled=false;}
 }
 function communityHtml() {
-  if (S.cat!=='all'||S.flt.none||S.section) return '';
+  if (S.catalogKind!=='projects'||S.cat!=='all'||S.flt.none||S.section) return '';
   const q=S.q.trim().toLowerCase(), chats=S.communityChats.filter(p=>!q||[p.name,p.short_desc,p.url].some(v=>String(v||'').toLowerCase().includes(q)));
   if (!chats.length && !S.me?.is_admin) return '';
   return `<section class="own-projects communities"><div class="section-top"><h3>Полезные чаты</h3>${S.me?.is_admin?'<button class="btn" data-act="addchat">+ Добавить чат</button>':''}</div><p class="muted">Общайся, обменивайся опытом и находи единомышленников.</p>${chats.map(p=>`<article class="author-card community-card">${projectArt(p,true)}<div><b>${esc(p.name)}</b><small>${esc(p.short_desc)}</small></div><button class="btn main" data-act="link" data-url="${esc(p.url)}">Вступить</button>${S.me?.is_admin?adminDots(p.id):''}</article>`).join('')}${!chats.length?'<p class="muted">Добавь ссылки на свои чаты, чтобы они появились у пользователей.</p>':''}</section>`;
 }
 function catalogData(r) {
   S.catalogError=null; S.items=r.items||[];S.featured=r.featured||[];S.authorProjects=r.author_projects||[];S.communityChats=r.community_chats||[];
+  if(!catalogKinds().some(([key])=>key===S.catalogKind))S.catalogKind='projects';
 }
 
 function homeView() {
   return `
   <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Радар проектов · отзывы</div></div><div class="brand-scout" aria-hidden="true"><div class="cat-orbit"></div><div class="cat-sweep"></div><img class="brandcat" src="/rabbit-idle.webp" alt="" width="280" height="302"></div></header>
 
+  ${catalogTabs()}
+  <button class="btn catalog-propose block" data-act="suggestproject">${ic('plus',19)} Предложить проект</button>
   ${catalogFilters(false)}
-  <div class="catalog-shortcuts"><button class="catalog-crypto ${S.cat==='crypto_cards'?'on':''}" data-act="cryptocards" aria-pressed="${S.cat==='crypto_cards'}">${ic('crypto_cards',18)} Криптокарты</button><button class="catalog-mini-link" data-act="openpromos">Промокоды →</button></div>
-  <div class="catalog-suggestion"><button class="btn" data-act="suggestproject">${ic('chat',14)} Предложить проект</button></div>
+  <div class="promo-shortcut"><button data-act="openpromos">Промокоды →</button></div>
   <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>
   <div id="community-chats">${communityHtml()}</div>
@@ -307,11 +321,12 @@ function sosHtml(){
 function sosSheet() { showSheet(sosHtml()); }
 function catalogFilters(tile) {
   const options = (values, selected) => values.map(([key,name]) => `<option value="${esc(key)}"${key===selected?' selected':''}>${esc(name)}</option>`).join('');
+  const projects=S.catalogKind==='projects', placeholder=projects?'Найти проект или бота':S.catalogKind==='crypto_cards'?'Найти криптокарту':'Найти банк';
   return `<label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-    <input id="q" type="search" placeholder="Найти проект или бота" value="${esc(S.q)}" autocomplete="off"></label>
-  <div class="catalog-controls ${tile?'is-section':''}">
-    ${tile?'':`<label class="catalog-select"><select id="catalog-category" aria-label="Категория">${options([...CATALOG_GROUPS.map(([key,name])=>[key,name]),...(S.cat==='crypto_cards'?[['crypto_cards','Криптокарты']]:[])],S.cat)}</select><span aria-hidden="true">⌄</span></label>`}
-    <button class="catalog-toggle ${S.flt.none?'on':''}" data-act="flt" data-key="none" aria-pressed="${!!S.flt.none}">Без вложений</button>
+    <input id="q" type="search" placeholder="${placeholder}" value="${esc(S.q)}" autocomplete="off"></label>
+  <div class="catalog-controls ${!projects?'cards-controls':tile?'is-section':''}">
+    ${projects&&!tile?`<label class="catalog-select"><select id="catalog-category" aria-label="Категория">${options(CATALOG_GROUPS.map(([key,name])=>[key,name]),S.cat)}</select><span aria-hidden="true">⌄</span></label>`:''}
+    ${projects?`<button class="catalog-toggle ${S.flt.none?'on':''}" data-act="flt" data-key="none" aria-pressed="${!!S.flt.none}">Без вложений</button>`:''}
     <label class="catalog-select catalog-sort"><select id="catalog-sort" aria-label="Сортировать">${options(SORTS,sorters[S.sort]?S.sort:'new')}</select><span aria-hidden="true">⌄</span></label>
   </div>`;
 }
@@ -322,24 +337,25 @@ function catalogView() {
   ${catalogFilters(tile)}<div id="list">${listHtml()}</div>`;
 }
 function featHtml() {
-  if (!S.featured.length || S.cat !== 'all' || S.flt.none || S.q.trim()) return '';
+  const featured=S.featured.filter(p=>kindMatch(p.category));
+  if (!featured.length || S.cat !== 'all' || S.flt.none || S.q.trim()) return '';
   return `<div class="fhead"><b>Рекомендуем</b><span class="adtag">Реклама</span></div>
-    <div class="fscroll">${S.featured.map(p => `<article class="fcard" data-act="open" data-id="${p.id}">
+    <div class="fscroll">${featured.map(p => `<article class="fcard" data-act="open" data-id="${p.id}">
       <div class="ico" style="--c:${color(p.name)}">${esc(p.name.charAt(0).toUpperCase())}</div>
       <div class="fb"><b>${esc(p.name)}${vbadge(p, 14)}</b><span>${esc(p.short_desc)}</span></div>
       ${trustRing(p)}</article>`).join('')}</div>`;
 }
 function catalogLoadingHtml() {
   if(S.catalogError) return `<div class="box catalog-retry"><p>Не удалось загрузить проекты.</p><button class="btn block" data-act="reloadcatalog">Повторить</button></div>`;
-  return `<div class="found"><span>Проекты</span></div><div class="mosaic-grid catalog-skeleton" role="status" aria-label="Загрузка проектов" aria-busy="true">${Array.from({length:6},()=>'<div class="mosaic-card skeleton-card" aria-hidden="true"><i class="skeleton-icon"></i><i class="skeleton-line"></i><i class="skeleton-line short"></i><i class="skeleton-footer"></i></div>').join('')}</div>`;
+  return `<div class="found"><span>${catalogTitle()}</span></div><div class="mosaic-grid catalog-skeleton" role="status" aria-label="Загрузка проектов" aria-busy="true">${Array.from({length:6},()=>'<div class="mosaic-card skeleton-card" aria-hidden="true"><i class="skeleton-icon"></i><i class="skeleton-line"></i><i class="skeleton-line short"></i><i class="skeleton-footer"></i></div>').join('')}</div>`;
 }
 function listHtml() {
   if (!S.items) return catalogLoadingHtml();
   const list = filtered();
-  if (!list.length) return (S.q.trim() && communityHtml()) ? '<div class="found">В каталоге заработка нет результатов</div>' : '<div class="empty rabbit-empty-box">'+radarRabbit('empty')+'<span>Ничего не найдено.<br>Попробуй другой запрос.</span></div>';
+  if (!list.length) return (S.q.trim() && communityHtml()) ? '<div class="found">В каталоге заработка нет результатов</div>' : '<div class="empty rabbit-empty-box">'+radarRabbit('empty')+'<span>'+(S.q.trim()?'Ничего не найдено.<br>Попробуй другой запрос.':S.catalogKind==='crypto_cards'?'Криптокарт пока нет.':S.catalogKind==='banks'?'Банков пока нет.':'В этом разделе пока нет проектов.')+'</span></div>';
   const arrival = S.revealMosaic;
   if (arrival) S.revealMosaic = false;
-  return `<div class="found"><span>Проекты</span>${!S.q&&!S.section&&S.cat==='all'&&!S.flt.none&&(S.communityChats.length||S.me?.is_admin)?'<button class="own-jump" data-act="chatjump">Чаты ↓</button>':''}<small>${list.length}</small></div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
+  return `<div class="found"><span>${catalogTitle()}</span>${S.catalogKind==='projects'&&!S.q&&!S.section&&S.cat==='all'&&!S.flt.none&&(S.communityChats.length||S.me?.is_admin)?'<button class="own-jump" data-act="chatjump">Чаты ↓</button>':''}<small>${list.length}</small></div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
 }
 const DEAL_SECTIONS = [['vibe', '🤖 Вайбкодерам'], ['ua', '🇺🇦 Акции Украины']];
 function dealCard(d) {
@@ -464,6 +480,7 @@ function paintProject() {
     el.innerHTML=`<section class="pf"><div class="pf-top"><span>От автора Radarapps</span></div><h2>${esc(p.name)}</h2><p>${esc(p.short_desc)}</p><p class="muted">Не относится к каталогу заработка.</p><button class="pill" data-act="link" data-url="${esc(p.url)}">Открыть ${ic('out',18)}</button></section>`;
     return;
   }
+  const financial=['crypto_cards','banks'].includes(p.category);
   const status = p.online === 1 ? '<i class="dot on"></i>Онлайн' : p.online === 0 ? '<i class="dot off"></i>Не отвечает' : '<i class="dot"></i>Ещё не проверялся';
   const lvl = { good: 'надёжный', mid: 'осторожно', bad: 'риск' }[p.level];
   const total = p.paid + p.unpaid + p.scam;
@@ -481,25 +498,25 @@ function paintProject() {
       </div>
     </section>
     ${S.me?.is_admin?'<button class="btn main block edit-info" data-act="adminedit" data-id="'+Number(p.id)+'">Обновить информацию</button>':''}
-    ${passportHtml(p)}
-    ${proofsHtml(p)}
+    ${financial?'':passportHtml(p)}
+    ${financial&&!p.proofs?'':proofsHtml(p)}
     ${shotsHtml(p)}
     ${p.description ? `<details class="box"><summary>Подробное описание</summary><p class="desc">${esc(p.description)}</p></details>` : ''}
     <button class="btn block" data-act="scan">${ic('shield',18)} Проверить проект</button>
     ${SIMPLE ? '' : riskHtml(p)}
     ${p.flag ? `<div class="alert">${ic('alert', 16)} Много жалоб на скам. Будь осторожен с вводом средств.</div>` : ''}
     <div class="box">
-      <div class="rrow"><span>Нравится проект?</span><div class="votes">
+      <div class="rrow"><span>${financial?'Нравится сервис?':'Нравится проект?'}</span><div class="votes">
         <button class="${p.my_vote === 1 ? 'on up' : ''}" data-act="vote" data-v="1">${ic('up', 18)} ${p.up}</button>
         <button class="${p.my_vote === -1 ? 'on dn' : ''}" data-act="vote" data-v="-1">${ic('down', 18)} ${p.down}</button></div></div>
-      <div class="rrow col"><span>Платит ли проект?</span>
+      ${financial?'':`<div class="rrow col"><span>Платит ли проект?</span>
         <div class="verd">${v('paid', ic('paid', 24), 'Платит', p.paid)}${v('unpaid', ic('wait', 24), 'Не платит', p.unpaid)}${v('scam', ic('flag', 24), 'Скам', p.scam)}</div>
-        <div class="bar">${seg(p.paid, 'var(--good)')}${seg(p.unpaid, 'var(--mid)')}${seg(p.scam, 'var(--bad)')}</div></div>
+        <div class="bar">${seg(p.paid, 'var(--good)')}${seg(p.unpaid, 'var(--mid)')}${seg(p.scam, 'var(--bad)')}</div></div>`}
       <div class="hint">Голосуй, только если пробовал сам. Повторное нажатие снимает голос.</div>
     </div>
     ${SIMPLE ? '' : extHtml(p)}
     ${SIMPLE ? '' : siteHtml(p)}
-    ${SIMPLE ? '' : earnHtml(p)}
+    ${SIMPLE || financial ? '' : earnHtml(p)}
     ${ownerHtml(p)}
     <button class="ownlink" data-act="watchproject">${S.watch[p.id] ? '✓ Слежу за изменениями' : '+ Следить за изменениями'}</button>
     <button class="ownlink" data-act="signalsheet">Сообщить об изменениях условий</button>`;
@@ -835,26 +852,71 @@ function openSheet(p=null) {
     <label class="f"><span>Telegram (необязательно)</span><input id="f_tg" placeholder="@username или t.me/…" value="${esc(p?.tg_url||'')}"></label>
     <label class="f"><span>Коротко, в чём суть</span><input id="f_short" maxlength="120" value="${esc(p?.short_desc||'')}"></label>
     <label class="f"><span>Подробнее</span><textarea id="f_desc" maxlength="1500">${esc(p?.description||'')}</textarea></label>
-    <button class="btn main block" data-act="submit" data-id="${editing?Number(p.id):''}">${editing?'Сохранить':'Добавить в каталог'}</button>`);
+    <button class="btn main block" data-act="submit" data-id="${editing?Number(p.id):''}">${editing?'Сохранить':'Добавить в каталог'}</button>
+    ${editing?adminCardActions(p):''}`);
+}
+function adminCardActions(p){
+  const id=Number(p.id);
+  if(!S.me?.is_admin||!id)return '';
+  const archived=p.status==='archived'||(S.archived||[]).some(x=>Number(x.id)===id);
+  return `<div class="admin-project-actions">
+    <button class="btn block" data-act="${archived?'adminrestore':'adminhide'}" data-id="${id}">${archived?'Восстановить в каталоге':'Скрыть из каталога'}</button>
+    <button class="btn block danger-action" data-act="admindelete" data-id="${id}">Удалить проект</button>
+  </div>`;
 }
 function guardAdmin(){if(!S.me?.is_admin)throw new Error('Только для админа');}
-function adminFind(id){return [...(S.items||[]),...S.authorProjects,...S.communityChats,...(S.archived||[])].find(p=>Number(p.id)===Number(id));}
+function adminFind(id){return [...(S.items||[]),...S.authorProjects,...S.communityChats,...(S.archived||[]),...(S.project?[S.project]:[])].find(p=>Number(p.id)===Number(id));}
 function adminMenu(id){
   guardAdmin();
   const p=adminFind(id);if(!p)throw new Error('Проект не найден');
   showSheet(`<h3>${esc(p.name)}</h3><button class="btn block" data-act="adminedit" data-id="${id}">Обновить информацию</button>
-    <button class="btn block" data-act="adminhide" data-id="${id}">Скрыть из каталога</button>
+    ${adminCardActions(p)}
     <button class="btn block" data-act="closesheet">Отмена</button>`);
 }
 async function adminArchive(){
   guardAdmin(); S.archived=(await api('/admin/projects/archived')).items;
-  showSheet(`<h3>Скрытые проекты</h3><p class="muted">Ты убрала эти карточки из каталога. Это не означает, что они заскамились. Отзывы и ссылки сохранены.</p>${S.archived.map(p=>`<div class="archive-card"><b>${esc(p.name)}</b><div class="two"><button class="btn" data-act="adminedit" data-id="${p.id}">Изменить</button><button class="btn main" data-act="adminrestore" data-id="${p.id}">Восстановить</button></div></div>`).join('')||'<div class="empty">Скрытых проектов нет.</div>'}`);
+  showSheet(`<h3>Скрытые проекты</h3><p class="muted">Ты убрала эти карточки из каталога. Это не означает, что они заскамились. Отзывы и ссылки сохранены.</p>${S.archived.map(p=>`<div class="archive-card"><b>${esc(p.name)}</b><div class="two"><button class="btn" data-act="adminedit" data-id="${p.id}">Изменить</button><button class="btn main" data-act="adminrestore" data-id="${p.id}">Восстановить</button></div><button class="btn block danger-action" data-act="admindelete" data-id="${p.id}">Удалить проект</button></div>`).join('')||'<div class="empty">Скрытых проектов нет.</div>'}`);
 }
 async function adminState(id,action){
   guardAdmin(); await api('/admin/projects/'+id+'/status',{method:'POST',body:{action}});
-  closeSheet(); await loadTab('catalog'); S.fav=null; render(); toast(action==='archive'?'Проект скрыт. Можно восстановить в профиле.':'Проект восстановлен');
+  closeSheet(); if(action==='archive'&&S.pid===id)closeProject();await loadTab('catalog'); S.fav=null; render(); toast(action==='archive'?'Проект скрыт. Можно восстановить в профиле.':'Проект восстановлен');
 }
-function closeSheet() { const sh = $('#sheet'); sh.hidden = true; sh.innerHTML = ''; syncBack(); }
+function adminDeleteConfirm(id){
+  guardAdmin();const p=adminFind(id);if(!p)throw new Error('Проект не найден');
+  S.deleteTarget={id:Number(p.id),name:p.name};
+  showSheet(`<h3>Удалить ${esc(p.name)}?</h3>
+    <p>Карточка, отзывы, комментарии, голоса, скриншоты и избранное будут удалены навсегда. Восстановить через профиль нельзя.</p>
+    <p class="muted">Если нужно временно убрать проект, выбирай «Скрыть», а не удаление.</p>
+    <button class="btn block danger-confirm" data-act="adminconfirmdelete" data-id="${Number(p.id)}">Удалить навсегда</button>
+    <button class="btn block" data-act="closesheet">Отмена</button>`);
+}
+async function adminDelete(el){
+  guardAdmin();const target=S.deleteTarget;
+  if(el.disabled||!target||target.id!==Number(el.dataset.id))return;
+  el.disabled=true;
+  try{
+    await api('/admin/projects/'+target.id,{method:'DELETE',body:{confirm_name:target.name}});
+    for(const key of ['items','featured','authorProjects','communityChats','archived','fav'])if(S[key])S[key]=S[key].filter(p=>Number(p.id)!==target.id);
+    if(S.profile?.my_projects)S.profile.my_projects=S.profile.my_projects.filter(p=>Number(p.id)!==target.id);
+    S.deleteTarget=null; if(S.pid===target.id)closeProject();closeSheet();
+    if(!catalogKinds().some(([key])=>key===S.catalogKind))S.catalogKind='projects';
+    render();toast('Проект удалён навсегда');
+    try{await loadTab('catalog');if(S.tab==='profile')await loadTab('profile');render();}catch(e){console.warn('catalogue refresh failed after deletion');}
+  }finally{el.disabled=false;}
+}
+function adminUsersHtml(data,query){
+  const off=Number(data.offset)||0, count=Number(data.matched)||0, total=Number(data.total)||0;
+  return `<h3>Пользователи</h3><p class="muted">Всего: ${total}${query?' · Найдено: '+count:''}</p>
+    <div class="admin-user-search"><input id="admin-user-q" type="search" placeholder="Ник, имя или ID" value="${esc(query)}" maxlength="100"><button class="btn" data-act="adminusersearch">Найти</button></div>
+    <div class="admin-user-list">${data.items.map(u=>`<article class="admin-user-row"><span class="admin-user-avatar">${esc((u.first_name||u.username||'?').charAt(0).toUpperCase())}</span><div><b>${esc(u.first_name||'Без имени')}</b><small>${u.username?'@'+esc(u.username):'Без username'} · ID ${Number(u.id)}</small></div><time>${new Date(Number(u.created_at)*1000).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'})}</time></article>`).join('')||'<p class="empty">Пользователи не найдены.</p>'}</div>
+    <div class="admin-user-pages">${off>0?`<button class="btn" data-act="adminuserpage" data-offset="${Math.max(0,off-50)}">← Назад</button>`:''}
+    <span class="muted">${count?off+1:0}–${Math.min(off+data.items.length,count)} из ${count}</span>
+    ${data.has_more?`<button class="btn" data-act="adminuserpage" data-offset="${off+data.items.length}">Далее →</button>`:''}</div>`;
+}
+async function adminUsers(query='',offset=0){
+  guardAdmin();const r=await api('/admin/users?'+new URLSearchParams({q:query,offset,limit:50}));S.adminUserQuery=query;showSheet(adminUsersHtml(r,query));
+}
+function closeSheet() { S.deleteTarget=null; const sh = $('#sheet'); sh.hidden = true; sh.innerHTML = ''; syncBack(); }
 async function submitProject(el) {
   const v = id => $(id).value.trim();
   const body = { name: v('#f_name'), category: $('#f_cat').value, url: v('#f_url'), tg_url: v('#f_tg'), short_desc: v('#f_short'), description: v('#f_desc') };
@@ -980,7 +1042,7 @@ function profileView() {
     <div class="reflink">${esc(link)}</div>
     <div class="two"><button class="btn main" data-act="share">${ic('send', 16)} Поделиться</button><button class="btn" data-act="copy">${ic('copy', 16)} Копировать</button></div></section>` : ''}
 
-  ${S.me?.is_admin?'<button class="btn block" data-act="adminmanagement">Управление каталогом</button>':''}
+  ${S.me?.is_admin?'<div class="admin-profile-tools"><button class="btn block" data-act="adminmanagement">Управление каталогом</button><button class="btn block" data-act="adminusers">Пользователи</button></div>':''}
   <button class="btn block" data-act="welcome" style="margin:10px 0">О Radarapps · заставка</button>
   ${promosBlock()}
   ${P.my_projects.filter(p=>!['author','community'].includes(p.category)).length?`<h3 class="ctitle" style="margin-top:20px">Мои предложения</h3>${P.my_projects.filter(p=>!['author','community'].includes(p.category)).map(card).join('')}`:''}`;
@@ -1050,7 +1112,7 @@ const actions = {
   },
   tilecheck(el) {const p=(S.items||[]).find(x=>x.id===+el.dataset.id);if(p) checkSheet(p.url);},
   tilereviews(el) {return openProject(+el.dataset.id,true);},
-  welcome() {S.tab='catalog';S.section=null;S.q='';S.cat='all';S.flt={};S.sort='new';render();window.scrollTo(0,0); startEntry(true);},
+  welcome() {S.tab='catalog';S.section=null;S.catalogKind='projects';S.q='';S.cat='all';S.flt={};S.sort='new';render();window.scrollTo(0,0); startEntry(true);},
   homecheck() { checkSheet(($('#home_check') || {}).value || ''); },
   signalsheet: () => signalSheet(),
   livefilter(el) { S.liveFilter = el.dataset.key; render(); },
@@ -1099,13 +1161,13 @@ const actions = {
     toast('Выдели код и скопируй вручную');
   },
   back: () => closeProject(),
-  section(el) { S.section = el.dataset.key; S.cat = 'all'; S.q = ''; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
-  home() { S.section = null; S.q = ''; S.cat = 'all'; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
+  section(el) { S.section = el.dataset.key; S.catalogKind='projects'; S.cat = 'all'; S.q = ''; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
+  home() { S.section = null; S.catalogKind='projects'; S.q = ''; S.cat = 'all'; S.flt = {}; hap(); render(); window.scrollTo(0, 0); },
   sos: () => { hap(); sosSheet(); },
   flt(el) { if(el.dataset.key!=='none')return; S.flt.none=!S.flt.none;hap();render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },
   addproject: () => {guardAdmin();openSheet();},
-  cryptocards: () => {S.cat=S.cat==='crypto_cards'?'all':'crypto_cards';S.section=null;hap();render();},
+  catalogkind(el) {const kind=el.dataset.key;if(!catalogKinds().some(([key])=>key===kind)||S.catalogKind===kind)return;S.catalogKind=kind;S.cat='all';S.q='';S.flt={};S.section=null;hap();render();window.scrollTo(0,0);},
   suggestproject: () => suggestSheet(),
   sendsuggestion: el => sendSuggestion(el),
   adminmanagement: () => adminManagement(),
@@ -1157,6 +1219,11 @@ const actions = {
   adminhide(el){guardAdmin();const id=Number(el.dataset.id),p=adminFind(id);if(!p)return;showSheet(`<h3>Скрыть ${esc(p.name)}?</h3><p>Отзывы и данные сохранятся. Ты сможешь восстановить проект в профиле.</p><button class="btn main block" data-act="adminconfirmhide" data-id="${id}">Скрыть проект</button><button class="btn block" data-act="closesheet">Отмена</button>`);},
   adminconfirmhide: el => adminState(Number(el.dataset.id),'archive'),
   adminrestore: el => adminState(Number(el.dataset.id),'restore'),
+  admindelete: el => adminDeleteConfirm(Number(el.dataset.id)),
+  adminconfirmdelete: el => adminDelete(el),
+  adminusers: () => adminUsers(),
+  adminusersearch: () => adminUsers($('#admin-user-q')?.value.trim()||''),
+  adminuserpage: el => adminUsers(S.adminUserQuery||'',Number(el.dataset.offset)),
   link(el) {
     if (el.dataset.hit && S.pid) { // сначала короткое напоминание о безопасности, потом переход
       return showSheet(`<h3>Перед переходом</h3><ul class="tips">${safetyTips(S.project).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
@@ -1259,7 +1326,7 @@ document.addEventListener('click', async ev => {
 document.addEventListener('change', async ev => {
   if(ev.target.id==='catalog-category'){
     const v=ev.target.value;
-    if(v==='crypto_cards'||CATALOG_GROUPS.some(([key])=>key===v)){S.cat=v;hap();render();}
+    if(CATALOG_GROUPS.some(([key])=>key===v)){S.cat=v;hap();render();}
     return;
   }
   if(ev.target.id==='catalog-sort'){
@@ -1278,6 +1345,7 @@ document.addEventListener('input', ev => {
   if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); const f = $('#feat'); if (f) f.innerHTML = featHtml(); const c=$('#community-chats');if(c)c.innerHTML=communityHtml(); }
 });
 document.addEventListener('keydown', ev => {
+  if(ev.key==='Enter'&&ev.target.id==='admin-user-q'){ev.preventDefault();actions.adminusersearch().catch(e=>toast(e.message));}
   if (ev.key === 'Enter' && ev.target.id === 'home_check') { ev.preventDefault(); actions.homecheck(); }
   if (ev.key === 'Enter' && ev.target.id === 'ci') { ev.preventDefault(); actions.send().catch(e => toast(e.message)); }
 });
