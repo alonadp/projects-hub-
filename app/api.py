@@ -3,12 +3,14 @@ import base64
 import hashlib
 import html
 import json
+import logging
+import re
 import os
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -652,7 +654,7 @@ async def shot_img(sid: int):
 
 @router.get("/proofs/{rid}/img")
 async def proof_img(rid: int):
-    r = await db.q1("SELECT file FROM proofs WHERE id=? AND status='approved'", (rid,))
+    r = await db.q1("SELECT r.file FROM proofs r JOIN projects p ON p.id=r.project_id WHERE r.id=? AND r.status='approved' AND p.status='approved'", (rid,))
     path = os.path.join(PROOF_DIR, r["file"]) if r else ""
     if not r or not os.path.isfile(path):
         raise HTTPException(404, "Нет изображения")
@@ -856,6 +858,64 @@ async def admin_project_status(pid: int, body: AdminStatusIn, user=Depends(curre
             raise HTTPException(409,"Уже есть активная карточка этого проекта")
     await db.run("UPDATE projects SET status=? WHERE id=? AND status=?", (target,pid,src))
     return {"ok":True,"status":target}
+
+
+class AdminDeleteIn(BaseModel):
+    confirm_name: str = Field(min_length=1, max_length=500)
+
+
+@router.delete("/admin/projects/{pid}")
+async def admin_delete_project(pid: int, body: AdminDeleteIn, user=Depends(current_user)):
+    _admin(user)
+    old = await db.q1("SELECT id,name,status,featured_until,verify_requested FROM projects WHERE id=?", (pid,))
+    if not old or old["status"] not in ("approved","archived"):
+        raise HTTPException(404, "Проект не найден")
+    if body.confirm_name != old["name"]:
+        raise HTTPException(409, "Карточка изменилась. Открой её заново и подтверди удаление.")
+    # No deletion during a promotion or an outstanding paid verification. A payment
+    # record is retained for accounting even if the corresponding card is deleted later.
+    if old["featured_until"] > time.time() or old["verify_requested"]:
+        raise HTTPException(409, "Сначала заверши продвижение или проверку проекта")
+    proofs = await db.q("SELECT id,file FROM proofs WHERE project_id=?", (pid,))
+    shots = await db.q("SELECT id,file FROM project_shots WHERE project_id=?", (pid,))
+    changed = await db.run_rc("""DELETE FROM projects WHERE id=? AND name=? AND status IN ('approved','archived')
+                                AND featured_until<=? AND verify_requested=0""",
+                              (pid, body.confirm_name, int(time.time())))
+    if not changed:
+        raise HTTPException(409, "Карточка изменилась. Обнови её перед удалением.")
+    # DB records are gone, so archived/deleted public URLs are no longer servable.
+    # Remove only the exact generated media names owned by this project's records.
+    for rows, directory in ((proofs, PROOF_DIR), (shots, SHOT_DIR)):
+        for row in rows:
+            if not re.fullmatch(rf"{row['id']}\.(jpg|png)", row["file"] or ""):
+                continue
+            try:
+                os.unlink(os.path.join(directory, row["file"]))
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logging.getLogger(__name__).warning("Could not remove old project media %s",row["id"])
+    return {"ok": True}
+
+
+@router.get("/admin/users")
+async def admin_users(response: Response, q: str = Query(default="", max_length=100),
+                      offset: int = Query(default=0, ge=0),
+                      limit: int = Query(default=50, ge=1, le=100),
+                      user=Depends(current_user)):
+    _admin(user)
+    response.headers["Cache-Control"] = "no-store"
+    # Telegram usernames are ASCII and case insensitive. Name and exact ID are also searchable.
+    query=q.strip().lstrip("@")
+    escaped=query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    pattern=f"%{escaped}%"
+    where=" WHERE (COALESCE(username,'') LIKE ? ESCAPE '!' OR COALESCE(first_name,'') LIKE ? ESCAPE '!' OR CAST(id AS TEXT)=?)" if query else ""
+    params=(pattern,pattern,query) if query else ()
+    total=(await db.q1("SELECT COUNT(*) n FROM users"))["n"]
+    matched=(await db.q1("SELECT COUNT(*) n FROM users"+where,params))["n"]
+    rows=await db.q("SELECT id,username,first_name,created_at FROM users"+where+
+                    " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",(*params,limit,offset))
+    return {"total":total,"matched":matched,"items":rows,"offset":offset,"has_more":offset+len(rows)<matched}
 
 
 @router.get("/promos")

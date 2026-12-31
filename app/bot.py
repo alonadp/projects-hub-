@@ -465,8 +465,13 @@ async def apply_purchase(uid: int, kind: str, pid: int | None, stars: int, charg
 
 @router.pre_checkout_query()
 async def pre_checkout(q: PreCheckoutQuery):
-    kind = q.invoice_payload.split(":")[0]
-    await q.answer(ok=kind in config.PRICES, error_message=None if kind in config.PRICES else "Товар недоступен")
+    kind, _, raw = q.invoice_payload.partition(":")
+    ok = kind in config.PRICES
+    if ok and kind != "pro":
+        # Invoice links can outlive their project. Reject stale links before charging.
+        p = await db.q1("SELECT status FROM projects WHERE id=?", (int(raw),)) if raw.isdigit() else None
+        ok = bool(p and p["status"] == "approved")
+    await q.answer(ok=ok, error_message=None if ok else "Товар или проект больше недоступен")
 
 
 @router.message(F.successful_payment)
