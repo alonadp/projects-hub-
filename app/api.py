@@ -164,6 +164,7 @@ async def me(user=Depends(current_user)):
         "simple": config.SIMPLE_UI,
         "deals_enabled": config.DEALS_ENABLED,
         "categories": [{"key": k, "name": n, "emoji": em} for k, n, em in config.CATEGORIES],
+        "support_ready": bool(bot and await db.q1("SELECT 1 FROM support_chat WHERE singleton=1")),
     }
 
 
@@ -300,6 +301,54 @@ async def submit(body: SubmitIn, user=Depends(current_user)):
     else:
         await db.run("UPDATE projects SET status='approved' WHERE id=?", (pid,))
     return {"id":pid,"status":"approved"}
+
+
+# ───────────── предложения (только в закрытый админский чат) ─────────────
+_suggestion_lock = asyncio.Lock()
+
+
+class SuggestionIn(BaseModel):
+    url: str = Field(min_length=3, max_length=300)
+    name: str = Field(default="", max_length=80)
+    note: str = Field(default="", max_length=500)
+
+
+@router.post("/suggestions")
+async def suggest_project(body: SuggestionIn, user=Depends(current_user)):
+    url = _project_url(body.url)
+    name, note = body.name.strip(), body.note.strip()
+    if not bot:
+        raise HTTPException(503, "Поддержка пока не подключена")
+    # No suggestion can create, approve, edit or replace a catalogue card.
+    async with _suggestion_lock:
+        target = await db.q1("SELECT chat_id FROM support_chat WHERE singleton=1")
+        if not target:
+            raise HTTPException(503, "Чат поддержки пока не подключён")
+        now = int(time.time())
+        await db.run("DELETE FROM suggestion_attempts WHERE ts<=?", (now-86400,))
+        used = await db.q1("SELECT COUNT(*) n FROM suggestion_attempts WHERE user_id=?", (user["id"],))
+        total = await db.q1("SELECT COUNT(*) n FROM suggestion_attempts")
+        if used["n"] >= 3 or total["n"] >= 100:
+            raise HTTPException(429, "Лимит предложений на сегодня исчерпан. Попробуй завтра.")
+        # Reserve the attempt before network I/O, to suppress double taps and spam.
+        await db.run("INSERT INTO suggestion_attempts(user_id,ts) VALUES(?,?)", (user["id"],now))
+        chat_id = target["chat_id"]
+    who = "@" + user["username"] if user.get("username") else "без публичного username"
+    text = ("📨 Новое предложение Radarapps\n"
+            f"Название: {name or 'не указано'}\n"
+            f"Ссылка: {url}\n"
+            f"Что известно: {note or 'не указано'}\n"
+            f"От: {who}\n\n"
+            "Ссылка от пользователя, не проверена. Не опубликовано.")
+    try:
+        chat = await bot.get_chat(chat_id)
+        if chat.type not in ("group", "supergroup") or chat.username or getattr(chat,"active_usernames",None):
+            raise ValueError("Support group is not private")
+        await bot.send_message(chat_id, text, parse_mode=None, disable_web_page_preview=True)
+    except Exception:
+        # Do not claim delivery or automatically resend on an ambiguous failure.
+        raise HTTPException(503, "Не удалось подтвердить отправку предложения. Попробуй позже.")
+    return {"ok": True}
 
 
 # ───────────── голоса, вердикты, избранное ─────────────
