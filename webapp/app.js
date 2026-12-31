@@ -15,7 +15,7 @@ const hap = () => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOcc
 const S = {
   tab: 'catalog', me: null, cats: [],
   section: null, cat: 'all', sort: 'new', q: '', flt: {},
-  items: null, catalogError: null, authorProjects: [], communityChats: [], fav: null, feed: null, board: null, boardTab: 'projects',
+  items: null, catalogError: null, supportReady: false, authorProjects: [], communityChats: [], fav: null, feed: null, board: null, boardTab: 'projects',
   deals: {}, dealSection: 'vibe', dealsEnabled: false, promoList: null, promoQuery: '', promoSearch: null,
   pid: null, project: null, comments: null, proofs: [], replyTo: null, scroll: 0,
   featured: [], profile: null, proofImg: null, live: null, liveFilter: "all", watch: {},
@@ -178,12 +178,26 @@ const sorters = {
   popular: (a, b) => (b.favs * 2 + b.up) - (a.favs * 2 + a.up),
   discussed: (a, b) => b.comments - a.comments,
 };
+const CATALOG_GROUPS = [
+  ['all','Все категории',null],
+  ['games','Игры и мини-аппы',['games','tgapps']],
+  ['tasks','Задания и боты',['tasks','bots']],
+  ['passive','Пассивный доход',['sms','traffic','mining']],
+  ['airdrop','Дропы',['airdrop']],
+  ['banks','Банки',['banks']],
+  ['other','Другое',['other']],
+];
+function categoryMatch(category, group) {
+  if(group==='all')return true;
+  if(group==='crypto_cards')return category==='crypto_cards';
+  return CATALOG_GROUPS.find(([key])=>key===group)?.[2]?.includes(category) || false;
+}
 function filtered() {
   const q = S.q.trim().toLowerCase();
   const tile = TILES.find(t => t.key === S.section);
   return (S.items || [])
     .filter(p => !tile || tile.test(p))
-    .filter(p => S.cat === 'all' || p.category === S.cat)
+    .filter(p => categoryMatch(p.category,S.cat))
     .filter(p => !S.flt.none || (p.invest === 'none' && !['mixed','deposit','required'].includes(p.terms && p.terms.investment)))
     .filter(p => !q || [p.name,p.short_desc,p.description,p.url].some(x => String(x || '').toLowerCase().includes(q)))
     .sort(sorters[S.sort] || sorters.new);
@@ -223,15 +237,34 @@ function mosaicCard(p, index=0) {
 function adminDots(id) {
   return `<button class="admin-dots" data-act="adminmenu" data-id="${Number(id)}" aria-label="Редактировать или скрыть проект" title="Редактировать или скрыть проект">✎</button>`;
 }
-function adminBar() {
-  return `<div class="adminbar"><button class="btn main" data-act="addproject">${ic('plus',14)} Добавить проект</button><button class="btn" data-act="adminarchive">Архив</button></div>`;
+function adminManagement(){
+  guardAdmin();
+  showSheet(`<h3>Управление каталогом</h3>
+    <button class="btn block" data-act="addproject">Добавить карточку</button>
+    <button class="btn block" data-act="adminarchive">Скрытые проекты</button>
+    <p class="muted">Скрытые проекты не показываются пользователям. Это не отметка «скам»; отзывы и ссылки сохраняются.</p>
+    <p class="muted">${S.supportReady?'Чат поддержки подключён.':'Чат поддержки не подключён: создай закрытую группу, добавь Radarapps и отправь /supportchat в группе.'}</p>`);
 }
-function authorHtml() {
-  if (S.cat!=='all'||S.flt.none||S.section) return '';
-  const q=S.q.trim().toLowerCase();
-  const own=S.authorProjects.filter(p=>!q||[p.name,p.short_desc,p.url,p.tg_url].some(v=>String(v||'').toLowerCase().includes(q)));
-  if (!own.length) return '';
-  return `<section class="own-projects"><h3>Мои проекты</h3><p class="muted">От автора Radarapps · вне каталога заработка</p>${own.map(p=>`<article class="author-card">${projectArt(p,true)}<div><b>${esc(p.name)}</b><small>${esc(p.short_desc)}</small></div><button class="btn main" data-act="link" data-url="${esc(p.url)}">Открыть</button>${S.me?.is_admin?adminDots(p.id):''}</article>`).join('')}</section>`;
+function suggestSheet(){
+  showSheet(`<h3>Предложить проект</h3>
+    <p class="muted">Знаешь интересный проект? Отправь его команде Radarapps. Он появится в каталоге только после решения владельца.</p>
+    ${S.supportReady?`<label class="f"><span>Ссылка или @бот *</span><input id="suggest_url" inputmode="url" maxlength="300" placeholder="https://… или @бот"></label>
+    <label class="f"><span>Название (необязательно)</span><input id="suggest_name" maxlength="80" placeholder="Название проекта"></label>
+    <label class="f"><span>Что о нём знаешь? (необязательно)</span><textarea id="suggest_note" maxlength="500" placeholder="Условия, выплаты, личный опыт"></textarea></label>
+    <p class="muted">Ссылка, текст и твой публичный @username будут отправлены в закрытый чат поддержки. Не отправляй пароли, сид-фразы, коды и данные карты.</p>
+    <button class="btn main block" data-act="sendsuggestion">Отправить предложение</button>`:'<div class="hint">Чат поддержки ещё подключается. Попробуй позже.</div>'}`);
+}
+async function sendSuggestion(el){
+  if(el.disabled)return;
+  const value=id=>$(id)?.value.trim()||'';
+  const url=value('#suggest_url');
+  if(url.length<3)return toast('Введи ссылку или @бот');
+  el.disabled=true;
+  try{
+    const r=await api('/suggestions',{method:'POST',body:{url,name:value('#suggest_name'),note:value('#suggest_note')}});
+    if(!r.ok)throw new Error('Отправка не подтверждена');
+    closeSheet();toast('Предложение отправлено в поддержку');
+  }finally{el.disabled=false;}
 }
 function communityHtml() {
   if (S.cat!=='all'||S.flt.none||S.section) return '';
@@ -246,32 +279,38 @@ function catalogData(r) {
 function homeView() {
   return `
   <header class="brandbar mosaic-brand"><div><div class="brandmark">RADAR<em>APPS</em></div><div class="brandtag">Радар проектов · отзывы</div></div><div class="brand-scout" aria-hidden="true"><div class="cat-orbit"></div><div class="cat-sweep"></div><img class="brandcat" src="/rabbit-idle.webp" alt="" width="280" height="302"></div></header>
-  ${S.me?.is_admin?adminBar():''}
+
   ${catalogFilters(false)}
-  <div class="promo-shortcut"><button data-act="openpromos">Промокоды →</button></div>
+  <div class="catalog-shortcuts"><button class="catalog-crypto ${S.cat==='crypto_cards'?'on':''}" data-act="cryptocards" aria-pressed="${S.cat==='crypto_cards'}">${ic('crypto_cards',18)} Криптокарты</button><button class="catalog-mini-link" data-act="openpromos">Промокоды →</button></div>
+  <div class="catalog-suggestion"><button class="btn" data-act="suggestproject">${ic('chat',14)} Предложить проект</button></div>
   <div id="feat">${featHtml()}</div>
   <div id="list">${listHtml()}</div>
-  <div id="author-projects">${authorHtml()}</div>
   <div id="community-chats">${communityHtml()}</div>
 
   <button class="liveentry" data-act="tab" data-key="live"><span class="radarmini"></span><span><b>ЖИВОЙ РАДАР</b><small>Сигналы сообщества</small></span><i>→</i></button>
   <button class="btn block sosbottom" data-act="sos">Попал на скам? Что делать →</button>`;
 }
-function sosSheet() {
-  showSheet(`<h3>Попал на скам?</h3><ul class="tips">
-    <li><b>Просят доплатить за вывод</b> («налог», «комиссия», «верификация»): не плати. После оплаты обычно просят ещё.</li>
-    <li><b>Ввёл где-то сид-фразу кошелька:</b> сразу переведи всё на новый кошелёк. Старым больше не пользуйся.</li>
-    <li><b>Подключил кошелёк или что-то подписал:</b> отзови разрешения (revoke) и переведи остаток на новый кошелёк.</li>
-    <li><b>Оставил данные карты:</b> заблокируй карту в приложении банка и позвони в банк.</li>
-    <li><b>Вводил код из Telegram:</b> Настройки → Устройства → заверши чужие сеансы и включи двухэтапную проверку.</li>
-    </ul><p class="muted">Потом сохрани скриншоты и напиши в киберполицию (cyberpolice.gov.ua). Не плати тем, кто обещает вернуть деньги.</p>`);
+const SOS_STEPS = [
+  ['Останови платежи','Не доплачивай за вывод, «налог», разблокировку или возврат. Не переходи по новым ссылкам и не подписывай транзакции.'],
+  ['Деньги и банковская карта','Заморозь карту, если её данные утекли. Свяжись с банком через официальное приложение или номер на карте, сообщи о мошенничестве и попроси остановить перевод или оспорить операцию. Для криптоперевода обратись в биржу или сервис, укажи сеть, адрес и TXID. Возврат не гарантирован.'],
+  ['Криптокошелёк','Отключи подозрительный сайт. Если подписывал разрешения, проверь и отзови их через официальные инструменты своей сети: просто отключить сайт недостаточно. Если раскрыл сид-фразу или ключ, создай новый независимый кошелёк на чистом устройстве и перенеси оставшиеся средства, если это безопасно. Не используй старый и не пополняй его ради комиссии при автоматическом списании.'],
+  ['Telegram и пароли','С доверенного устройства зайди в Настройки → Устройства и заверши незнакомые сеансы. Включи двухэтапную проверку, защити почту восстановления, смени повторно использованные пароли. Предупреди контакты, если мошенники пишут от твоего имени.'],
+  ['Доступ к устройству','Если предоставил удалённый доступ, отключи устройство от интернета, удали программу удалённого доступа и проверь устройство. Меняй пароли с другого, чистого устройства.'],
+  ['Собери доказательства','Сохрани переписку, ссылки, чеки, даты, суммы, адреса и TXID. Пожалуйся на аккаунт или канал в Telegram, обратись в полицию или подразделение по киберпреступлениям своей страны. Не публикуй данные карты, пароли и сид-фразы.'],
+];
+function sosHtml(){
+  return `<h3>Попал на скам?</h3><p class="sos-lead">Действуй по ситуации. Чем раньше остановишь ущерб, тем лучше.</p>
+    <ol class="sos-steps">${SOS_STEPS.map(([title,body])=>`<li><div><b>${esc(title)}</b><p>${esc(body)}</p></div></li>`).join('')}</ol>
+    <div class="sos-warning"><b>Не плати за «гарантированный возврат».</b><p>Мошенники часто связываются с пострадавшими повторно, обещая вернуть средства за комиссию.</p></div>
+    <button class="btn block" data-act="closesheet">Понятно</button>`;
 }
+function sosSheet() { showSheet(sosHtml()); }
 function catalogFilters(tile) {
   const options = (values, selected) => values.map(([key,name]) => `<option value="${esc(key)}"${key===selected?' selected':''}>${esc(name)}</option>`).join('');
   return `<label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Найти проект или бота" value="${esc(S.q)}" autocomplete="off"></label>
   <div class="catalog-controls ${tile?'is-section':''}">
-    ${tile?'':`<label class="catalog-select"><select id="catalog-category" aria-label="Категория">${options([['all','Все категории'],...S.cats.map(c=>[c.key,c.name])],S.cat)}</select><span aria-hidden="true">⌄</span></label>`}
+    ${tile?'':`<label class="catalog-select"><select id="catalog-category" aria-label="Категория">${options([...CATALOG_GROUPS.map(([key,name])=>[key,name]),...(S.cat==='crypto_cards'?[['crypto_cards','Криптокарты']]:[])],S.cat)}</select><span aria-hidden="true">⌄</span></label>`}
     <button class="catalog-toggle ${S.flt.none?'on':''}" data-act="flt" data-key="none" aria-pressed="${!!S.flt.none}">Без вложений</button>
     <label class="catalog-select catalog-sort"><select id="catalog-sort" aria-label="Сортировать">${options(SORTS,sorters[S.sort]?S.sort:'new')}</select><span aria-hidden="true">⌄</span></label>
   </div>`;
@@ -297,10 +336,10 @@ function catalogLoadingHtml() {
 function listHtml() {
   if (!S.items) return catalogLoadingHtml();
   const list = filtered();
-  if (!list.length) return (S.q.trim() && (authorHtml()||communityHtml())) ? '<div class="found">В каталоге заработка нет результатов</div>' : '<div class="empty rabbit-empty-box">'+radarRabbit('empty')+'<span>Ничего не найдено.<br>Попробуй другой запрос.</span></div>';
+  if (!list.length) return (S.q.trim() && communityHtml()) ? '<div class="found">В каталоге заработка нет результатов</div>' : '<div class="empty rabbit-empty-box">'+radarRabbit('empty')+'<span>Ничего не найдено.<br>Попробуй другой запрос.</span></div>';
   const arrival = S.revealMosaic;
   if (arrival) S.revealMosaic = false;
-  return `<div class="found"><span>Проекты</span>${!S.q&&!S.section&&S.cat==='all'&&!S.flt.none&&S.authorProjects.length?'<button class="own-jump" data-act="ownjump">Мои проекты ↓</button>':''}${!S.q&&!S.section&&S.cat==='all'&&!S.flt.none&&(S.communityChats.length||S.me?.is_admin)?'<button class="own-jump" data-act="chatjump">Чаты ↓</button>':''}<small>${list.length}</small></div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
+  return `<div class="found"><span>Проекты</span>${!S.q&&!S.section&&S.cat==='all'&&!S.flt.none&&(S.communityChats.length||S.me?.is_admin)?'<button class="own-jump" data-act="chatjump">Чаты ↓</button>':''}<small>${list.length}</small></div><div class="mosaic-grid ${arrival?'mosaic-arrival':''}">${list.map(mosaicCard).join('')}</div>`;
 }
 const DEAL_SECTIONS = [['vibe', '🤖 Вайбкодерам'], ['ua', '🇺🇦 Акции Украины']];
 function dealCard(d) {
@@ -568,7 +607,8 @@ function checkSheet(prefill) {
   showSheet(`<div class="cat-intro"><div><h3>Проверка на скам</h3><p class="muted">На слуху. Не на веру.</p></div>${radarRabbit()}</div><p class="muted">Вставь ссылку на сайт или Telegram-бота. Радар проверит доступность, открытые источники, отзывы и признаки риска.</p>
     <label class="f"><span>Ссылка</span><input id="chk_url" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="example.com или t.me/name_bot" value="${esc(prefill || '')}"></label>
     <button class="btn main block" data-act="runcheck">${ic('shield',18)} Проверить проект</button>
-    <div class="hint">Проверка может занять до двух минут. Отсутствие жалоб не означает, что проект безопасен.</div>`);
+    <div class="hint">Проверка может занять до двух минут. Отсутствие жалоб не означает, что проект безопасен.</div>
+    <button class="btn block sosbottom" data-act="sos">Попал на скам? Что делать →</button>`);
   setTimeout(()=>{const i=$('#chk_url');if(i&&!prefill)i.focus();},150);
 }
 /* ожидание: радар и подсказки, что обычно проверяется (это не настоящий ход проверки) */
@@ -787,7 +827,7 @@ function showSheet(inner) {
 function openSheet(p=null) {
   const admin=Boolean(S.me?.is_admin), editing=Boolean(p?.id && admin);
   const cats=S.cats.slice();
-  if(admin)cats.push({key:'author',name:'Мои проекты (не заработок)'},{key:'community',name:'Полезные чаты'});
+  if(admin)cats.push({key:'author',name:'Вне каталога (скрыто)'},{key:'community',name:'Полезные чаты'});
   showSheet(`<h3>${editing?'Редактировать проект':'Добавить проект'}</h3>
     <label class="f"><span>Название</span><input id="f_name" maxlength="40" placeholder="Например, Rollercoin" value="${esc(p?.name||'')}"></label>
     <label class="f"><span>Категория</span><select id="f_cat">${cats.map(c=>`<option value="${esc(c.key)}"${p?.category===c.key?' selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
@@ -804,16 +844,15 @@ function adminMenu(id){
   const p=adminFind(id);if(!p)throw new Error('Проект не найден');
   showSheet(`<h3>${esc(p.name)}</h3><button class="btn block" data-act="adminedit" data-id="${id}">Обновить информацию</button>
     <button class="btn block" data-act="adminhide" data-id="${id}">Скрыть из каталога</button>
-    ${!['author','community'].includes(p.category)?`<button class="btn block" data-act="adminmove" data-id="${id}">В мои проекты</button>`:''}
     <button class="btn block" data-act="closesheet">Отмена</button>`);
 }
 async function adminArchive(){
   guardAdmin(); S.archived=(await api('/admin/projects/archived')).items;
-  showSheet(`<h3>Архив проектов</h3><p class="muted">Отзывы и ссылки сохранены.</p>${S.archived.map(p=>`<div class="archive-card"><b>${esc(p.name)}</b><div class="two"><button class="btn" data-act="adminedit" data-id="${p.id}">Изменить</button><button class="btn main" data-act="adminrestore" data-id="${p.id}">Восстановить</button></div></div>`).join('')||'<div class="empty">Архив пуст.</div>'}`);
+  showSheet(`<h3>Скрытые проекты</h3><p class="muted">Ты убрала эти карточки из каталога. Это не означает, что они заскамились. Отзывы и ссылки сохранены.</p>${S.archived.map(p=>`<div class="archive-card"><b>${esc(p.name)}</b><div class="two"><button class="btn" data-act="adminedit" data-id="${p.id}">Изменить</button><button class="btn main" data-act="adminrestore" data-id="${p.id}">Восстановить</button></div></div>`).join('')||'<div class="empty">Скрытых проектов нет.</div>'}`);
 }
 async function adminState(id,action){
   guardAdmin(); await api('/admin/projects/'+id+'/status',{method:'POST',body:{action}});
-  closeSheet(); await loadTab('catalog'); S.fav=null; render(); toast(action==='archive'?'Проект скрыт. Можно восстановить из архива.':'Проект восстановлен');
+  closeSheet(); await loadTab('catalog'); S.fav=null; render(); toast(action==='archive'?'Проект скрыт. Можно восстановить в профиле.':'Проект восстановлен');
 }
 function closeSheet() { const sh = $('#sheet'); sh.hidden = true; sh.innerHTML = ''; syncBack(); }
 async function submitProject(el) {
@@ -941,6 +980,7 @@ function profileView() {
     <div class="reflink">${esc(link)}</div>
     <div class="two"><button class="btn main" data-act="share">${ic('send', 16)} Поделиться</button><button class="btn" data-act="copy">${ic('copy', 16)} Копировать</button></div></section>` : ''}
 
+  ${S.me?.is_admin?'<button class="btn block" data-act="adminmanagement">Управление каталогом</button>':''}
   <button class="btn block" data-act="welcome" style="margin:10px 0">О Radarapps · заставка</button>
   ${promosBlock()}
   ${P.my_projects.filter(p=>!['author','community'].includes(p.category)).length?`<h3 class="ctitle" style="margin-top:20px">Мои предложения</h3>${P.my_projects.filter(p=>!['author','community'].includes(p.category)).map(card).join('')}`:''}`;
@@ -1065,7 +1105,10 @@ const actions = {
   flt(el) { if(el.dataset.key!=='none')return; S.flt.none=!S.flt.none;hap();render(); },
   async seg(el) { S.boardTab = el.dataset.key; render(); },
   addproject: () => {guardAdmin();openSheet();},
-  ownjump: () => $('#author-projects')?.scrollIntoView({block:'start',behavior:'auto'}),
+  cryptocards: () => {S.cat=S.cat==='crypto_cards'?'all':'crypto_cards';S.section=null;hap();render();},
+  suggestproject: () => suggestSheet(),
+  sendsuggestion: el => sendSuggestion(el),
+  adminmanagement: () => adminManagement(),
   chatjump: () => $('#community-chats')?.scrollIntoView({block:'start',behavior:'auto'}),
   addchat: () => {guardAdmin();openSheet({category:'community'});},
   shot(el) {
@@ -1110,9 +1153,8 @@ const actions = {
   submit: el => submitProject(el),
   adminmenu: el => adminMenu(Number(el.dataset.id)),
   async adminedit(el){guardAdmin();const p=await api('/projects/'+Number(el.dataset.id));openSheet(p);},
-  async adminmove(el){guardAdmin();const p=await api('/projects/'+Number(el.dataset.id));openSheet({...p,category:'author'});},
   adminarchive: () => adminArchive(),
-  adminhide(el){guardAdmin();const id=Number(el.dataset.id),p=adminFind(id);if(!p)return;showSheet(`<h3>Скрыть ${esc(p.name)}?</h3><p>Отзывы и данные сохранятся. Ты сможешь восстановить проект из архива.</p><button class="btn main block" data-act="adminconfirmhide" data-id="${id}">Скрыть проект</button><button class="btn block" data-act="closesheet">Отмена</button>`);},
+  adminhide(el){guardAdmin();const id=Number(el.dataset.id),p=adminFind(id);if(!p)return;showSheet(`<h3>Скрыть ${esc(p.name)}?</h3><p>Отзывы и данные сохранятся. Ты сможешь восстановить проект в профиле.</p><button class="btn main block" data-act="adminconfirmhide" data-id="${id}">Скрыть проект</button><button class="btn block" data-act="closesheet">Отмена</button>`);},
   adminconfirmhide: el => adminState(Number(el.dataset.id),'archive'),
   adminrestore: el => adminState(Number(el.dataset.id),'restore'),
   link(el) {
@@ -1217,7 +1259,7 @@ document.addEventListener('click', async ev => {
 document.addEventListener('change', async ev => {
   if(ev.target.id==='catalog-category'){
     const v=ev.target.value;
-    if(v==='all'||S.cats.some(c=>c.key===v)){S.cat=v;hap();render();}
+    if(v==='crypto_cards'||CATALOG_GROUPS.some(([key])=>key===v)){S.cat=v;hap();render();}
     return;
   }
   if(ev.target.id==='catalog-sort'){
@@ -1233,7 +1275,7 @@ document.addEventListener('change', async ev => {
 });
 document.addEventListener('input', ev => {
   if (ev.target.id && ev.target.id.startsWith('c_')) calcPaint();
-  if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); const f = $('#feat'); if (f) f.innerHTML = featHtml(); const a=$('#author-projects');if(a)a.innerHTML=authorHtml();const c=$('#community-chats');if(c)c.innerHTML=communityHtml(); }
+  if (ev.target.id === 'q') { S.q = ev.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(); const f = $('#feat'); if (f) f.innerHTML = featHtml(); const c=$('#community-chats');if(c)c.innerHTML=communityHtml(); }
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.id === 'home_check') { ev.preventDefault(); actions.homecheck(); }
@@ -1279,7 +1321,7 @@ function startEntry(force=false) {
   startEntry();
   try {
     const me = await api('/me');
-    S.me = me.user; S.cats = me.categories; S.me_bot = me.bot; SIMPLE = me.simple !== false; S.dealsEnabled = me.deals_enabled === true;
+    S.me = me.user; S.supportReady = me.support_ready === true; S.cats = me.categories; S.me_bot = me.bot; SIMPLE = me.simple !== false; S.dealsEnabled = me.deals_enabled === true;
     // First launch opens the catalogue immediately. Personalisation is optional.
   } catch (e) {
     $('#tabs').hidden = true;
