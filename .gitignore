@@ -3,3 +3,10 @@ data/
 __pycache__/
 *.pyc
 .venv/
+
+# OpenSpec: upstream-навыки генерируются локально командой init (DEVELOPMENT.md).
+/.agents/skills/.openspec-target
+/.agents/skills/openspec/
+/.agents/skills/openspec-*/
+/.claude/skills/openspec
+/.claude/skills/openspec-*
