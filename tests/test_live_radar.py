@@ -88,8 +88,111 @@ class LiveRadar(unittest.IsolatedAsyncioTestCase):
         p=self.pid
         now=int(time.time())
         rid=await db.run("INSERT INTO proofs(project_id,user_id,file,status,created_at) VALUES(?,20,'fake.png','pending',?)",(p,now))
-        self.assertEqual((await self.q(20,"GET","/api/live-radar"))["items"][0]["state"],"stale")
-        await db.run("UPDATE proofs SET status='approved' WHERE id=?",(rid,))
-        self.assertEqual((await self.q(20,"GET","/api/live-radar"))["items"][0]["state"],"proof")
-        await db.run("UPDATE proofs SET created_at=? WHERE id=?",(now-31*86400,rid))
-        self.assertEqual((await self.q(20,"GET","/api/live-radar"))["items"][0]["state"],"stale")
+        pending = (await self.q(20, "GET", "/api/live-radar"))["items"][0]
+        self.assertEqual((pending["state"], pending["signal_ts"], pending["proof_ts"]), ("stale", 0, 0))
+        await db.run("UPDATE proofs SET status='approved' WHERE id=?", (rid,))
+        accepted = (await self.q(20, "GET", "/api/live-radar"))["items"][0]
+        self.assertEqual((accepted["state"], accepted["signal_ts"], accepted["proof_ts"]), ("proof", now, now))
+        await db.run("UPDATE proofs SET created_at=? WHERE id=?", (now - 31 * 86400, rid))
+        stale = (await self.q(20, "GET", "/api/live-radar"))["items"][0]
+        self.assertEqual((stale["state"], stale["signal_ts"], stale["proof_ts"]), ("stale", 0, now - 31 * 86400))
+
+    async def _signal(self, kind, ts, status="approved", pid=None):
+        return await db.run(
+            """INSERT INTO project_signals(project_id,user_id,kind,note,status,created_at,reviewed_at)
+               VALUES(?,20,?,'Test signal',?,?,?)""",
+            (pid or self.pid, kind, status, ts, int(time.time()) if status == "approved" else 0),
+        )
+
+    async def _proof(self, ts, status="approved", pid=None):
+        return await db.run(
+            """INSERT INTO proofs(project_id,user_id,file,status,created_at,kind)
+               VALUES(?,30,'fake.png',?,?,'payout')""", (pid or self.pid, status, ts),
+        )
+
+    async def _item(self, uid=20):
+        return next(p for p in (await self.q(uid, "GET", "/api/live-radar"))["items"] if p["id"] == self.pid)
+
+    async def test_withdrawal_date_does_not_borrow_fresh_terms_or_proof_date(self):
+        now = int(time.time())
+        old = now - 12 * 86400
+        await self._signal("withdrawal", old)
+        await self._signal("terms", now - 86400)
+        await self._proof(now)
+        for uid in (10, 20):
+            p = await self._item(uid)
+            self.assertEqual(p["state"], "alert")
+            self.assertEqual(p["label"], "Принят сигнал о проблеме с выводом")
+            self.assertEqual(p["signal_ts"], old)
+            self.assertEqual(p["proof_ts"], now)
+            self.assertEqual([(s["kind"], s["ts"]) for s in p["signals"]],
+                             [("terms", now - 86400), ("withdrawal", old)])
+
+    async def test_complaint_date_does_not_borrow_proof_or_terms_date(self):
+        now = int(time.time())
+        old = now - 5 * 86400
+        # One verdict does not by itself make an aggregated high-risk flag.
+        await db.run("INSERT INTO verdicts(project_id,user_id,verdict,ts) VALUES(?,20,'unpaid',?)", (self.pid, old))
+        await self._signal("terms", now - 86400)
+        await self._proof(now)
+        p = await self._item()
+        self.assertEqual(p["label"], "Новые жалобы · ещё не проверены")
+        self.assertEqual(p["signal_ts"], old)
+        self.assertEqual(p["complaints"], 1)
+        self.assertEqual(p["proof_ts"], now)
+
+    async def test_terms_date_does_not_borrow_proof_date(self):
+        now = int(time.time())
+        old = now - 2 * 86400
+        await self._signal("terms", old)
+        await self._proof(now)
+        p = await self._item()
+        self.assertEqual(p["state"], "stale")
+        self.assertEqual(p["label"], "Сообщение об изменении условий")
+        self.assertEqual(p["signal_ts"], old)
+        self.assertEqual(p["proof_ts"], now)
+
+    async def test_aggregate_risk_has_no_unrelated_date(self):
+        now = int(time.time())
+        await db.run("""UPDATE projects SET bl_info='{"hit":true,"sources":["fixture"]}' WHERE id=?""", (self.pid,))
+        await self._proof(now)
+        p = await self._item()
+        self.assertEqual(p["label"], "Есть сильные сигналы риска")
+        self.assertEqual(p["state"], "alert")
+        self.assertEqual(p["signal_ts"], 0)
+        self.assertEqual(p["proof_ts"], now)
+        # Accepted withdrawal still takes precedence over the aggregate warning.
+        old = now - 12 * 86400
+        await self._signal("withdrawal", old)
+        p = await self._item()
+        self.assertEqual(p["label"], "Принят сигнал о проблеме с выводом")
+        self.assertEqual(p["signal_ts"], old)
+
+    async def test_no_fresh_event_does_not_display_old_or_unmoderated_date(self):
+        now = int(time.time())
+        old = now - 31 * 86400
+        await self._signal("withdrawal", old)
+        await self._proof(old)
+        await self._signal("terms", now, "pending")
+        await self._proof(now, "pending")
+        await self._signal("withdrawal", now - 1, "rejected")
+        await self._proof(now - 1, "rejected")
+        archived = await db.run(
+            """INSERT INTO projects(name,category,short_desc,url,status,created_at)
+               VALUES('Archived','tasks','archived project','https://archived.example','archived',0)""")
+        await self._signal("terms", now, pid=archived)
+        await self._signal("withdrawal", now, "pending", pid=archived)
+        await self._proof(now, pid=archived)
+        for uid in (10, 20):
+            r = await self.q(uid, "GET", "/api/live-radar")
+            self.assertEqual([p["id"] for p in r["items"]], [self.pid])
+            p = r["items"][0]
+            self.assertEqual(p["state"], "stale")
+            self.assertEqual(p["label"], "Нет свежих принятых пруфов")
+            self.assertEqual(p["signal_ts"], 0)
+            self.assertEqual(p["proof_ts"], old)
+            self.assertEqual([s["ts"] for s in p["signals"]], [old])
+            if uid == 10:
+                self.assertEqual([s["project_id"] for s in r["pending"]], [self.pid])
+            else:
+                self.assertNotIn("pending", r)
