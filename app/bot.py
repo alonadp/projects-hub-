@@ -5,6 +5,7 @@ import re
 import os
 import time
 
+import aiosqlite
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -434,33 +435,80 @@ async def cb_proof(c: CallbackQuery):
 DAYS = {"feature7": 7, "feature30": 30, "pro": 30}
 
 
-async def apply_purchase(uid: int, kind: str, pid: int | None, stars: int, charge_id: str) -> str:
-    now = int(time.time())
-    await db.run(
-        "INSERT INTO payments(user_id, kind, project_id, stars, charge_id, status, ts) VALUES(?,?,?,?,?, 'paid', ?)",
-        (uid, kind, pid, stars, charge_id, now))
-    if kind == "pro":
-        u = await db.q1("SELECT pro_until FROM users WHERE id=?", (uid,))
-        until = max(now, u["pro_until"]) + DAYS[kind] * 86400
-        await db.run("UPDATE users SET pro_until=? WHERE id=?", (until, uid))
-        return "⚡ PRO активирован на 30 дней: алерты о новых проектах и падениях, х3 лимит добавления."
-    p = await db.q1("SELECT name, featured_until FROM projects WHERE id=?", (pid,))
-    if kind.startswith("feature"):
-        until = max(now, p["featured_until"]) + DAYS[kind] * 86400
-        await db.run("UPDATE projects SET featured_until=? WHERE id=?", (until, pid))
-        return f"🚀 <b>{e(p['name'])}</b> теперь в блоке «Рекомендуем» на {DAYS[kind]} дн."
-    # verify
-    await db.run("UPDATE projects SET verify_requested=1 WHERE id=?", (pid,))
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Выдать значок", callback_data=f"ver:ap:{pid}"),
-        InlineKeyboardButton(text="↩️ Отказ + возврат ⭐", callback_data=f"ver:rj:{pid}"),
-    ]])
-    for admin in config.ADMIN_IDS:
+async def apply_purchase(uid: int, kind: str, pid: int | None, stars: int, charge_id: str) -> tuple[str, bool]:
+    """Применить покупку один раз; вернуть сообщение и признак нового платежа."""
+    if not charge_id or not charge_id.strip():
+        raise ValueError("Не указан идентификатор платежа")
+    if kind not in config.PRICES or stars <= 0:
+        raise ValueError("Некорректная покупка")
+    if (kind == "pro" and pid is not None) or (kind != "pro" and not pid):
+        raise ValueError("Некорректный проект покупки")
+
+    # Отдельное соединение: db.run делает commit каждой операции, поэтому нельзя
+    # использовать его внутри общей транзакции. BEGIN IMMEDIATE сериализует
+    # проверку charge_id, запись операции и выдачу даже при повторной доставке.
+    async with aiosqlite.connect(config.DB_PATH, timeout=5) as tx:
+        tx.row_factory = aiosqlite.Row
+        await tx.execute("PRAGMA foreign_keys=ON")
         try:
-            await bot.send_message(admin, f"🛡 Запрос значка «Проверено»: <b>{e(p['name'])}</b> (id {pid}), оплачено {stars}⭐. Проверь проект и реши.", reply_markup=kb)
-        except Exception:
-            pass
-    return f"🛡 Заявка на значок «Проверено» для <b>{e(p['name'])}</b> принята. Мы проверим проект и ответим. Если откажем, вернём звёзды."
+            await tx.execute("BEGIN IMMEDIATE")
+            async with tx.execute(
+                "SELECT user_id,kind,project_id,stars FROM payments WHERE charge_id=?", (charge_id,)
+            ) as cur:
+                previous = await cur.fetchall()
+            if previous:
+                # Не трогаем исторические дубли и возвращённые платежи. Даже
+                # несовпадающий повтор не должен начислить услугу или раскрыть
+                # данные другого пользователя.
+                if any(tuple(row) != (uid, kind, pid, stars) for row in previous):
+                    raise ValueError("Несовпадение параметров повторного платежа")
+                await tx.rollback()
+                return "Эта оплата уже обработана. Повторного начисления не будет.", False
+
+            if kind == "pro":
+                async with tx.execute("SELECT pro_until FROM users WHERE id=?", (uid,)) as cur:
+                    u = await cur.fetchone()
+                if u is None:
+                    raise ValueError("Пользователь не найден")
+            else:
+                async with tx.execute("SELECT name,featured_until FROM projects WHERE id=?", (pid,)) as cur:
+                    p = await cur.fetchone()
+                if p is None:
+                    raise ValueError("Проект не найден")
+
+            now = int(time.time())
+            await tx.execute(
+                "INSERT INTO payments(user_id,kind,project_id,stars,charge_id,status,ts) VALUES(?,?,?,?,?,'paid',?)",
+                (uid, kind, pid, stars, charge_id, now))
+            if kind == "pro":
+                until = max(now, u["pro_until"]) + DAYS[kind] * 86400
+                await tx.execute("UPDATE users SET pro_until=? WHERE id=?", (until, uid))
+                text = "⚡ PRO активирован на 30 дней: алерты о новых проектах и падениях, х3 лимит добавления."
+            elif kind.startswith("feature"):
+                until = max(now, p["featured_until"]) + DAYS[kind] * 86400
+                await tx.execute("UPDATE projects SET featured_until=? WHERE id=?", (until, pid))
+                text = f"🚀 <b>{e(p['name'])}</b> теперь в блоке «Рекомендуем» на {DAYS[kind]} дн."
+            else:  # verify
+                await tx.execute("UPDATE projects SET verify_requested=1 WHERE id=?", (pid,))
+                text = f"🛡 Заявка на значок «Проверено» для <b>{e(p['name'])}</b> принята. Мы проверим проект и ответим. Если откажем, вернём звёзды."
+            await tx.commit()
+        except BaseException:
+            # Включая отмену: запись покупки и изменение услуги не расходятся.
+            await tx.rollback()
+            raise
+
+    # Сетевые вызовы вне транзакции и только для новой покупки.
+    if kind == "verify":
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Выдать значок", callback_data=f"ver:ap:{pid}"),
+            InlineKeyboardButton(text="↩️ Отказ + возврат ⭐", callback_data=f"ver:rj:{pid}"),
+        ]])
+        for admin in config.ADMIN_IDS:
+            try:
+                await bot.send_message(admin, f"🛡 Запрос значка «Проверено»: <b>{e(p['name'])}</b> (id {pid}), оплачено {stars}⭐. Проверь проект и реши.", reply_markup=kb)
+            except Exception:
+                pass
+    return text, True
 
 
 @router.pre_checkout_query()
@@ -479,12 +527,15 @@ async def got_payment(m: Message):
     sp = m.successful_payment
     kind, _, raw = sp.invoice_payload.partition(":")
     pid = int(raw) if raw.isdigit() and int(raw) else None
+    is_new = False
     try:
-        text = await apply_purchase(m.from_user.id, kind, pid, sp.total_amount, sp.telegram_payment_charge_id)
+        text, is_new = await apply_purchase(m.from_user.id, kind, pid, sp.total_amount, sp.telegram_payment_charge_id)
     except Exception:
         log.exception("apply_purchase failed")
         text = "Оплата прошла, но возникла ошибка. Напиши админу — всё исправим или вернём звёзды."
     await m.answer(text, reply_markup=open_kb(pid, "Открыть проект") if pid else open_kb())
+    if not is_new:
+        return
     for admin in config.ADMIN_IDS:
         try:
             await bot.send_message(admin, f"💰 +{sp.total_amount}⭐ · {config.PRODUCT_NAMES.get(kind, kind)} · {_who({'id': m.from_user.id, 'first_name': m.from_user.first_name})}")

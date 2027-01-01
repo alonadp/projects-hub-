@@ -401,6 +401,11 @@ function feedView() {
   return `<div class="title">Лента</div>` + (body || '<div class="empty">Здесь появятся комментарии и события проектов.</div>');
 }
 const LIVE_NAMES = {withdrawal:'Проблема с выводом',terms:'Изменились условия'};
+// Для пруфа это дата получения скриншота, не самой выплаты или решения модератора.
+function liveDateSuffix(p, relative=false) {
+  if (!p.signal_ts) return '';
+  return ' · '+(p.state==='proof'?'скрин получен ':'сигнал получен ')+(relative?ago(p.signal_ts):dateStr(p.signal_ts));
+}
 function liveView() {
   const R = S.live;
   if (!R) return '<div class="title">Живой радар</div><div class="empty">Загрузка…</div>';
@@ -415,8 +420,8 @@ function liveView() {
   }).join('');
   const options = [['all','Все'],['proof','Пруфы'],['alert','Тревожные'],['stale','Мало данных'],['watch','Слежу']];
   const rows = items.map(p => `<article class="signalcard">
-      <button class="signalopen" data-act="open" data-id="${p.id}"><i class="signalbadge ${p.state}"></i><div><b>${esc(p.name)}</b><small>${esc(p.label)}${p.signal_ts ? ' · '+ago(p.signal_ts) : ''}</small>
-      ${p.proof_ts ? `<small>Последний пруф получен: ${dateStr(p.proof_ts)}</small>` : ''}
+      <button class="signalopen" data-act="open" data-id="${p.id}"><i class="signalbadge ${p.state}"></i><div><b>${esc(p.name)}</b><small>${esc(p.label)}${liveDateSuffix(p,true)}</small>
+      ${p.proof_ts ? `<small>Последний принятый скрин получен: ${dateStr(p.proof_ts)}</small>` : ''}
       ${p.complaints ? `<small>Жалоб за 30 дней: ${p.complaints} (от пользователей)</small>`:''}
       </div><span>→</span></button>
       ${p.signals.map(s => `<div class="signalnote"><b>${esc(s.label)} · ${dateStr(s.ts)}</b><div>${esc(s.note)}</div><small>Сообщение принято модератором</small></div>`).join('')}
@@ -424,7 +429,7 @@ function liveView() {
     </article>`).join('');
   const queue = (R.pending || []).map(s => `<section class="box"><b>${esc(s.name)} · ${esc(LIVE_NAMES[s.kind] || s.kind)}</b><p>${esc(s.note)}</p><div class="two"><button class="btn main" data-act="reviewsignal" data-kind="approve" data-id="${s.id}">Принять</button><button class="btn" data-act="reviewsignal" data-kind="reject" data-id="${s.id}">Отклонить</button></div></section>`).join('');
   return `<header class="top"><h1>ЖИВОЙ<br>РАДАР</h1><button class="add" data-act="tab" data-key="catalog">← Каталог</button></header>
-    <p class="muted">Чем ближе точка к центру, тем свежее сообщение или пруф. Цвет — не гарантия безопасности.</p>
+    <p class="muted">Чем ближе точка к центру, тем свежее событие. Если даты нет, точка у края. Цвет — не гарантия безопасности.</p>
     <div class="livemap">${points}<div class="mapcenter"></div></div>
     <div class="radarlegend"><span><i class="signalbadge proof"></i> Свежий пруф</span><span><i class="signalbadge stale"></i> Мало данных</span><span><i class="signalbadge alert"></i> Сигнал риска</span></div>
     <div class="chips">${options.map(([k,n])=>`<button class="chip ${filter===k?'on':''}" data-act="livefilter" data-key="${k}">${n}</button>`).join('')}</div>
@@ -1170,7 +1175,7 @@ const actions = {
     const p = S.live.items.find(x=>x.id===+el.dataset.id);
     if(!S.me_bot) return toast('Ссылка будет доступна в Telegram');
     const url = `https://t.me/${S.me_bot}?start=p_${p.id}`;
-    const text = `📡 Радар: ${p.name} · ${p.label}${p.signal_ts?' · '+dateStr(p.signal_ts):''}. Это не гарантия безопасности.`;
+    const text = `📡 Радар: ${p.name} · ${p.label}${liveDateSuffix(p)}. Это не гарантия безопасности.`;
     openLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
   },
   open: (el) => { closeSheet(); return openProject(+el.dataset.id); },

@@ -25,6 +25,41 @@ assert(home.includes('ЖИВОЙ РАДАР'));assert(home.includes('Демо'))
 const live=vm.runInContext('liveView()',ctx);
 assert(live.includes('signalpoint alert'));assert(live.includes('Отчёт')===false);assert(live.includes('Новые жалобы'));assert(live.includes('&lt;script&gt;'));assert(!live.includes('<script>alert(1)</script>'));
 console.log('Home and live radar templates render, and escape untrusted notes.');
+// API timestamps are already tied to the selected signal; the map, card and
+// share text must consume that timestamp, not the latest separate proof.
+vm.runInContext(`
+const liveNow=Math.floor(Date.now()/1000), oldSignal=liveNow-12*86400;
+S.me_bot='example_bot';
+let lastShare='';
+window.open=url=>{lastShare=url};
+const datedSignal={id:1,name:'Демо',state:'alert',label:'Принят сигнал о проблеме с выводом',signal_ts:oldSignal,proof_ts:liveNow,complaints:0,watching:false,signals:[]};
+S.live={ts:liveNow,items:[datedSignal],pending:[]};
+`,ctx);
+const signalCard=vm.runInContext('liveView()',ctx);
+assert(signalCard.includes('left:74.80%;top:50.00%'));
+assert(signalCard.includes('сигнал получен 12 дн назад'));
+assert(signalCard.includes('Последний принятый скрин получен: '+vm.runInContext('dateStr(liveNow)',ctx)));
+vm.runInContext('actions.sharesignal({dataset:{id:"1"}})',ctx);
+const oldShare=new URL(vm.runInContext('lastShare',ctx));
+assert.equal(oldShare.searchParams.get('url'),'https://t.me/example_bot?start=p_1');
+assert(oldShare.searchParams.get('text').includes('сигнал получен '+vm.runInContext('dateStr(oldSignal)',ctx)));
+assert(!oldShare.searchParams.get('text').includes(vm.runInContext('dateStr(liveNow)',ctx)));
+vm.runInContext(`S.live.items=[{...datedSignal,state:'alert',label:'Есть сильные сигналы риска',signal_ts:0}]`,ctx);
+const aggregateCard=vm.runInContext('liveView()',ctx);
+assert(aggregateCard.includes('left:94.00%;top:50.00%'));
+assert(!aggregateCard.includes('сигнал получен'));
+vm.runInContext('actions.sharesignal({dataset:{id:"1"}})',ctx);
+assert.equal(new URL(vm.runInContext('lastShare',ctx)).searchParams.get('text'),
+  '📡 Радар: Демо · Есть сильные сигналы риска. Это не гарантия безопасности.');
+vm.runInContext(`S.live.items=[{...datedSignal,state:'proof',label:'Свежий пруф выплаты принят',signal_ts:liveNow}]`,ctx);
+const proofCard=vm.runInContext('liveView()',ctx);
+assert(proofCard.includes('left:62.00%;top:50.00%'));
+assert(proofCard.includes('скрин получен только что'));
+vm.runInContext('actions.sharesignal({dataset:{id:"1"}})',ctx);
+assert(new URL(vm.runInContext('lastShare',ctx)).searchParams.get('text')
+  .includes('скрин получен '+vm.runInContext('dateStr(liveNow)',ctx)));
+console.log('Live radar ageing, received proof date and shared signal use a consistent timestamp.');
+
 
 const terms = vm.runInContext(`scanResultHtml({
  risk:{level:'unknown',score:0,reasons:[]}, status_text:'Пока невозможно сделать вывод',
@@ -180,7 +215,7 @@ console.log('Public chat section is separate, admin adds chats, earnings list st
 assert(style.includes('--accent:#87B5D6'));
 assert(style.includes('--accent-rgb:135,181,214'));
 assert(!/#c6f500|#a9d300|#c[89]f26b|184,255,60/i.test(style));
-assert(entry.includes('style.css?v=52'));assert(entry.includes('app.js?v=57'));
+assert(entry.includes('style.css?v=52'));assert(entry.includes('app.js?v=58'));
 assert(style.includes('--bad:#ff6b5e'));
 assert(style.includes('.cat-radar:not(.rabbit-risk) img{filter:hue-rotate(128deg) saturate(.58)}'));
 console.log('Steel-blue brand palette, refreshed CSS cache and independent risk colors.');

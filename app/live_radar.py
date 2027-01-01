@@ -33,19 +33,20 @@ async def snapshot(uid: int) -> dict:
         fresh = [s for s in history if s["created_at"] >= since]
         trouble = next((s for s in fresh if s["kind"] == "withdrawal"), None)
         terms = next((s for s in fresh if s["kind"] == "terms"), None)
-        ts = max([proof.get("ts", 0), complaint.get("ts", 0)] + [s["created_at"] for s in history[:1]])
+        # Дата принадлежит именно выбранному сигналу. Общая оценка риска или
+        # отсутствие свежего события не получают дату чужого скриншота/жалобы.
         if trouble:
-            state, label = "alert", "Принят сигнал о проблеме с выводом"
+            state, label, ts = "alert", "Принят сигнал о проблеме с выводом", trouble["created_at"]
         elif p["flag"] or p["risk"]["level"] == "high":
-            state, label = "alert", "Есть сильные сигналы риска"
+            state, label, ts = "alert", "Есть сильные сигналы риска", 0
         elif complaint:
-            state, label = "alert", "Новые жалобы · ещё не проверены"
+            state, label, ts = "alert", "Новые жалобы · ещё не проверены", complaint["ts"]
         elif terms:
-            state, label = "stale", "Сообщение об изменении условий"
+            state, label, ts = "stale", "Сообщение об изменении условий", terms["created_at"]
         elif proof.get("ts", 0) >= since:
-            state, label = "proof", "Свежий пруф выплаты принят"
+            state, label, ts = "proof", "Свежий пруф выплаты принят", proof["ts"]
         else:
-            state, label = "stale", "Нет свежих принятых пруфов"
+            state, label, ts = "stale", "Нет свежих принятых пруфов", 0
         items.append({"id": pid, "name": p["name"], "category": p["category"], "state": state,
                       "label": label, "signal_ts": ts, "proof_ts": proof.get("ts", 0),
                       "complaints": complaint.get("n", 0), "watching": pid in watching,
